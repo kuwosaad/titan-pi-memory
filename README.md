@@ -37,8 +37,14 @@ plugin** lets you explore those memories visually beside your chat.
 
 ## Benchmarks
 
-On LongMemEval-S (500 questions), with Titan's R5 memory pipeline feeding eight
-reader models, the top four readers score:
+On LongMemEval-S (500 questions), Titan's R5 memory pipeline fed eight reader
+models:
+
+<p align="center">
+  <img src="assets/benchmarks/longmemeval-s-readers.svg" alt="Bar chart of LongMemEval-S accuracy for eight reader models using Titan R5 memory. Rubric accuracy: Claude Opus 5.5 97.2%, Gemini 4 Neon 96.0%, Claude Sonnet 5.5 93.6%, GPT-6.2 Sol 93.4%, DeepSeek V4.1 Flash 91.8%, GLM 5.3 91.6%, Claude Haiku 5.5 91.0%, GPT-6.1 Terra 89.6%." width="900" />
+</p>
+
+The top four readers by rubric accuracy:
 
 | Reader | Rubric accuracy |
 | --- | --- |

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="624" viewBox="0 0 960 624" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">LongMemEval-S accuracy by reader model with Titan R5 memory</title>
+<desc id="desc">Claude Opus 5.5: rubric 97.2%, strict 93.2%; Gemini 4 Neon: rubric 96.0%, strict 96.0%; Claude Sonnet 5.5: rubric 93.6%, strict 80.4%; GPT-6.2 Sol: rubric 93.4%, strict 93.4%; DeepSeek V4.1 Flash: rubric 91.8%, strict 90.8%; GLM 5.3: rubric 91.6%, strict 24.0%; Claude Haiku 5.5: rubric 91.0%, strict 91.0%; GPT-6.1 Terra: rubric 89.6%, strict 89.6%</desc>
+<rect x="0.5" y="0.5" width="959" height="623" rx="16" fill="#111118" stroke="#26262F"/>
+<text x="40.0" y="50.0" font-size="20" font-weight="600" fill="#F5F1F0" text-anchor="start">LongMemEval-S: Titan R5 memory with eight reader models</text>
+<text x="40.0" y="76.0" font-size="13" font-weight="400" fill="#B8B0B2" text-anchor="start">500 questions · official rubric · one judge (GPT-6.2 Sol) · development set</text>
+<rect x="40" y="96" width="12" height="12" rx="3" fill="#E02B58"/>
+<text x="58.0" y="106.5" font-size="13" font-weight="400" fill="#B8B0B2" text-anchor="start">Rubric accuracy</text>
+<rect x="190" y="96" width="12" height="12" rx="3" fill="#3FA894"/>
+<text x="208.0" y="106.5" font-size="13" font-weight="400" fill="#B8B0B2" text-anchor="start">Strict delivery</text>
+<line x1="210.0" y1="124" x2="210.0" y2="532" stroke="#26262F" stroke-width="1"/>
+<text x="210.0" y="552.0" font-size="11" font-weight="400" fill="#7E7578" text-anchor="middle">0%</text>
+<line x1="371.5" y1="124" x2="371.5" y2="532" stroke="#1E1E27" stroke-width="1"/>
+<text x="371.5" y="552.0" font-size="11" font-weight="400" fill="#7E7578" text-anchor="middle">25%</text>
+<line x1="533.0" y1="124" x2="533.0" y2="532" stroke="#1E1E27" stroke-width="1"/>
+<text x="533.0" y="552.0" font-size="11" font-weight="400" fill="#7E7578" text-anchor="middle">50%</text>
+<line x1="694.5" y1="124" x2="694.5" y2="532" stroke="#1E1E27" stroke-width="1"/>
+<text x="694.5" y="552.0" font-size="11" font-weight="400" fill="#7E7578" text-anchor="middle">75%</text>
+<line x1="856.0" y1="124" x2="856.0" y2="532" stroke="#1E1E27" stroke-width="1"/>
+<text x="856.0" y="552.0" font-size="11" font-weight="400" fill="#7E7578" text-anchor="middle">100%</text>
+<text x="194.0" y="154.0" font-size="14" font-weight="400" fill="#F5F1F0" text-anchor="end">Claude Opus 5.5</text>
+<path d="M210.0,141.0 h623.9 a4,4 0 0 1 4,4 v6.0 a4,4 0 0 1 -4,4 h-623.9 z" fill="#E02B58"/>
+<text x="845.9" y="153.0" font-size="13" font-weight="600" fill="#F5F1F0" text-anchor="start">97.2%</text>
+<path d="M210.0,157.0 h598.1 a4,4 0 0 1 4,4 v0.0 a4,4 0 0 1 -4,4 h-598.1 z" fill="#3FA894"/>
+<text x="820.1" y="165.0" font-size="11" font-weight="400" fill="#B8B0B2" text-anchor="start">93.2%</text>
+<text x="194.0" y="204.0" font-size="14" font-weight="400" fill="#F5F1F0" text-anchor="end">Gemini 4 Neon</text>
+<path d="M210.0,191.0 h616.2 a4,4 0 0 1 4,4 v6.0 a4,4 0 0 1 -4,4 h-616.2 z" fill="#E02B58"/>
+<text x="838.2" y="203.0" font-size="13" font-weight="600" fill="#F5F1F0" text-anchor="start">96.0%</text>
+<path d="M210.0,207.0 h616.2 a4,4 0 0 1 4,4 v0.0 a4,4 0 0 1 -4,4 h-616.2 z" fill="#3FA894"/>
+<text x="838.2" y="215.0" font-size="11" font-weight="400" fill="#B8B0B2" text-anchor="start">96.0%</text>
+<text x="194.0" y="254.0" font-size="14" font-weight="400" fill="#F5F1F0" text-anchor="end">Claude Sonnet 5.5</text>
+<path d="M210.0,241.0 h600.7 a4,4 0 0 1 4,4 v6.0 a4,4 0 0 1 -4,4 h-600.7 z" fill="#E02B58"/>
+<text x="822.7" y="253.0" font-size="13" font-weight="600" fill="#F5F1F0" text-anchor="start">93.6%</text>
+<path d="M210.0,257.0 h515.4 a4,4 0 0 1 4,4 v0.0 a4,4 0 0 1 -4,4 h-515.4 z" fill="#3FA894"/>
+<text x="737.4" y="265.0" font-size="11" font-weight="400" fill="#B8B0B2" text-anchor="start">80.4%</text>
+<text x="194.0" y="304.0" font-size="14" font-weight="400" fill="#F5F1F0" text-anchor="end">GPT-6.2 Sol</text>
+<path d="M210.0,291.0 h599.4 a4,4 0 0 1 4,4 v6.0 a4,4 0 0 1 -4,4 h-599.4 z" fill="#E02B58"/>
+<text x="821.4" y="303.0" font-size="13" font-weight="600" fill="#F5F1F0" text-anchor="start">93.4%</text>
+<path d="M210.0,307.0 h599.4 a4,4 0 0 1 4,4 v0.0 a4,4 0 0 1 -4,4 h-599.4 z" fill="#3FA894"/>
+<text x="821.4" y="315.0" font-size="11" font-weight="400" fill="#B8B0B2" text-anchor="start">93.4%</text>
+<text x="194.0" y="354.0" font-size="14" font-weight="400" fill="#F5F1F0" text-anchor="end">DeepSeek V4.1 Flash</text>
+<path d="M210.0,341.0 h589.0 a4,4 0 0 1 4,4 v6.0 a4,4 0 0 1 -4,4 h-589.0 z" fill="#E02B58"/>
+<text x="811.0" y="353.0" font-size="13" font-weight="600" fill="#F5F1F0" text-anchor="start">91.8%</text>
+<path d="M210.0,357.0 h582.6 a4,4 0 0 1 4,4 v0.0 a4,4 0 0 1 -4,4 h-582.6 z" fill="#3FA894"/>
+<text x="804.6" y="365.0" font-size="11" font-weight="400" fill="#B8B0B2" text-anchor="start">90.8%</text>
+<text x="194.0" y="404.0" font-size="14" font-weight="400" fill="#F5F1F0" text-anchor="end">GLM 5.3</text>
+<path d="M210.0,391.0 h587.7 a4,4 0 0 1 4,4 v6.0 a4,4 0 0 1 -4,4 h-587.7 z" fill="#E02B58"/>
+<text x="809.7" y="403.0" font-size="13" font-weight="600" fill="#F5F1F0" text-anchor="start">91.6%</text>
+<path d="M210.0,407.0 h151.0 a4,4 0 0 1 4,4 v0.0 a4,4 0 0 1 -4,4 h-151.0 z" fill="#3FA894"/>
+<text x="373.0" y="415.0" font-size="11" font-weight="400" fill="#B8B0B2" text-anchor="start">24.0%</text>
+<text x="194.0" y="454.0" font-size="14" font-weight="400" fill="#F5F1F0" text-anchor="end">Claude Haiku 5.5</text>
+<path d="M210.0,441.0 h583.9 a4,4 0 0 1 4,4 v6.0 a4,4 0 0 1 -4,4 h-583.9 z" fill="#E02B58"/>
+<text x="805.9" y="453.0" font-size="13" font-weight="600" fill="#F5F1F0" text-anchor="start">91.0%</text>
+<path d="M210.0,457.0 h583.9 a4,4 0 0 1 4,4 v0.0 a4,4 0 0 1 -4,4 h-583.9 z" fill="#3FA894"/>
+<text x="805.9" y="465.0" font-size="11" font-weight="400" fill="#B8B0B2" text-anchor="start">91.0%</text>
+<text x="194.0" y="504.0" font-size="14" font-weight="400" fill="#F5F1F0" text-anchor="end">GPT-6.1 Terra</text>
+<path d="M210.0,491.0 h574.8 a4,4 0 0 1 4,4 v6.0 a4,4 0 0 1 -4,4 h-574.8 z" fill="#E02B58"/>
+<text x="796.8" y="503.0" font-size="13" font-weight="600" fill="#F5F1F0" text-anchor="start">89.6%</text>
+<path d="M210.0,507.0 h574.8 a4,4 0 0 1 4,4 v0.0 a4,4 0 0 1 -4,4 h-574.8 z" fill="#3FA894"/>
+<text x="796.8" y="515.0" font-size="11" font-weight="400" fill="#B8B0B2" text-anchor="start">89.6%</text>
+<text x="40.0" y="588.0" font-size="12" font-weight="400" fill="#7E7578" text-anchor="start">R5 was tuned on these same 500 cases, so these are development-set results, not a held-out score.</text>
+<text x="40.0" y="606.0" font-size="12" font-weight="400" fill="#7E7578" text-anchor="start">Strict delivery scores answers that needed JSON format recovery as zero.</text>
+</svg>
