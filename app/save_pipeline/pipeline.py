@@ -2494,6 +2494,99 @@ def serialize_public_memory(memory: Any) -> Dict[str, Any]:
     return payload
 
 
+def _select_card_hits(
+    hits: List[Dict[str, Any]],
+    query: str,
+    settings: Dict[str, Any],
+    cluster_mode: bool,
+    *,
+    pattern_chars: int,
+    pattern_items: int,
+    patterns_allowed: bool,
+) -> tuple[List[Dict[str, Any]], str, List[Dict[str, Any]]]:
+    """Choose card records and patterns as a superset of the legacy brief.
+
+    The cards are exactly what the default compact brief includes (same code,
+    same budgets, same order), plus at most ``CARD_EXTRA_PASSAGES`` reserved
+    source passages that brief ranked but skipped only for lack of space,
+    kept at their display position. Patterns are the union of those the brief
+    would show and a small reserved share.
+    """
+
+    from app.retrieval_pipeline.brief import select_display_hits
+    from app.retrieval_pipeline.cards import CARD_EXTRA_PASSAGES, CARD_PATTERN_CHARS, CARD_PATTERN_ITEMS
+
+    legacy_items = max(0, int(settings.get("notes_max_items", 6)))
+    legacy_chars = max(0, int(settings.get("notes_max_chars", 700)))
+    legacy_hits: List[Dict[str, Any]] = []
+    legacy_brief = build_memory_notes(
+        hits, max_items=legacy_items, max_chars=legacy_chars,
+        cluster_mode=cluster_mode, included_hits=legacy_hits,
+    ) if legacy_chars else ""
+    def identity(hit: Dict[str, Any]) -> tuple:
+        # Display selection copies hits, so match on record identity, not object.
+        memory = hit.get("memory") or {}
+        return (
+            str(hit.get("source_agent") or memory.get("source_agent") or ""),
+            str(memory.get("id") or ""),
+            str(memory.get("scene_id") or ""),
+            tuple(str(event) for event in memory.get("source_event_ids") or ()),
+            str(memory.get("result_kind") or ""),
+        )
+
+    chosen = {identity(hit) for hit in legacy_hits}
+    display = select_display_hits(hits, legacy_items)
+    extra = 0
+    for hit in display:
+        if extra >= CARD_EXTRA_PASSAGES:
+            break
+        if identity(hit) not in chosen and (hit.get("memory") or {}).get("result_kind") == "source_passage":
+            chosen.add(identity(hit))
+            extra += 1
+    included = [hit for hit in display if identity(hit) in chosen]
+    # Legacy order is a subsequence of display order; never lose a legacy item.
+    shown = {identity(hit) for hit in included}
+    included += [hit for hit in legacy_hits if identity(hit) not in shown]
+
+    pattern_brief = ""
+    included_patterns: List[Dict[str, Any]] = []
+    legacy_remaining_chars = legacy_chars - len(legacy_brief) - (2 if legacy_brief else 0)
+    legacy_remaining_items = legacy_items - len(legacy_hits)
+    reserved_chars = min(CARD_PATTERN_CHARS, pattern_chars)
+    reserved_items = min(CARD_PATTERN_ITEMS, pattern_items)
+    if patterns_allowed and (reserved_chars > 0 and reserved_items > 0
+                             or legacy_remaining_chars > 0 and legacy_remaining_items > 0):
+        try:
+            from app.patterns.brief import build_pattern_brief
+            from app.patterns.retrieval import record_pattern_applications, retrieve_accepted_patterns
+
+            pattern_hits = [hit for hit in retrieve_accepted_patterns(query, record_applications=False)
+                            if (hit.get("pattern") or {}).get("id")]
+            reserved: List[Dict[str, Any]] = []
+            pattern_brief = build_pattern_brief(
+                pattern_hits, max_items=reserved_items, max_chars=reserved_chars, included_hits=reserved,
+            ) if reserved_chars > 0 and reserved_items > 0 else ""
+            legacy_patterns: List[Dict[str, Any]] = []
+            if legacy_remaining_chars > 0 and legacy_remaining_items > 0:
+                build_pattern_brief(pattern_hits, max_items=legacy_remaining_items,
+                                    max_chars=legacy_remaining_chars, included_hits=legacy_patterns)
+            union = {id(hit) for hit in reserved} | {id(hit) for hit in legacy_patterns}
+            selected = [hit for hit in pattern_hits if id(hit) in union]
+            if len(selected) > len(reserved):
+                # Size the budget so every selected pattern renders in full.
+                budget = len("PATTERN BRIEF:") + sum(
+                    len(build_pattern_brief([hit], max_items=1, max_chars=10**6)) - len("PATTERN BRIEF:")
+                    for hit in selected
+                )
+                pattern_brief = build_pattern_brief(selected, max_items=len(selected), max_chars=budget)
+            included_patterns = selected
+            if included_patterns:
+                record_pattern_applications(query, included_patterns)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Pattern retrieval failed: %s", exc)
+    return included, pattern_brief, included_patterns
+
+
 def retrieve_memory_brief(
     query: Optional[str] = None,
     session_id: Optional[str] = None,
@@ -2505,12 +2598,17 @@ def retrieve_memory_brief(
     date_to: Optional[str] = None,
     include_scenes: bool = False,
     sources: Optional[list[str] | tuple[str, ...] | str] = None,
-    detail: Literal["full", "compact"] = "full",
+    detail: Literal["full", "compact", "cards"] = "full",
     date_basis: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """Retrieve memories as a brief.
+
+    ``detail="cards"`` returns the display-ordered records as structured
+    ``cards`` for a caller that renders and budgets the text itself.
+    """
     from app.retrieval_pipeline.retriever import retrieve_memories
-    if detail not in {"full", "compact"}:
-        raise ValueError("detail must be full or compact")
+    if detail not in {"full", "compact", "cards"}:
+        raise ValueError("detail must be full, compact, or cards")
     safe_query = query or ""
     route = route_query(safe_query)
     if not bool(route.get("use_memory", True)):
@@ -2526,6 +2624,9 @@ def retrieve_memory_brief(
             "brief": message,
             "route": route,
         }
+        if detail == "cards":
+            return {"query": safe_query, "mode": "none", "count": 0, "cards": [],
+                    "pattern_brief": "", "pattern_refs": [], "notice": message}
         if detail == "compact":
             result["pattern_refs"] = []
         else:
@@ -2581,12 +2682,36 @@ def retrieve_memory_brief(
     # Reserve space for memory notes first; patterns are supplemental guidance.
     brief_budget = max(0, int(max_chars if max_chars is not None else settings.get("notes_max_chars", 700)))
     item_budget = max(0, int(max_items if max_items is not None else settings.get("notes_max_items", 6)))
+    cluster_mode = bool(step2_config.get("enabled") and step2_config.get("cluster_compression_enabled"))
+    if detail == "cards":
+        included_hits, pattern_brief, included_patterns = _select_card_hits(
+            hits, safe_query, settings, cluster_mode,
+            pattern_chars=brief_budget, pattern_items=item_budget,
+            patterns_allowed=active_agent in selected_sources,
+        )
+        from app.retrieval_pipeline.cards import card_from_memory
+        cards = [
+            card_from_memory(hit.get("memory") or {}, hit.get("source_agent") or active_agent)
+            for hit in included_hits
+        ]
+        return {
+            "query": safe_query,
+            "mode": selected_mode,
+            "count": len(cards),
+            "cards": cards,
+            "pattern_brief": pattern_brief,
+            "pattern_refs": [
+                {"id": hit["pattern"]["id"], "source_agent": active_agent}
+                for hit in included_patterns
+            ],
+        }
+
     included_hits: List[Dict[str, Any]] = []
     memory_brief = build_memory_notes(
         hits,
         max_items=item_budget,
         max_chars=brief_budget,
-        cluster_mode=bool(step2_config.get("enabled") and step2_config.get("cluster_compression_enabled")),
+        cluster_mode=cluster_mode,
         included_hits=included_hits,
     ) if brief_budget else ""
     pattern_hits: List[Dict[str, Any]] = []
@@ -2681,6 +2806,38 @@ def retrieve_memory_brief(
         response.update(build_timeline(memories, max_items=max_items, max_chars=max_chars))
 
     return response
+
+
+def get_scene_neighbors(scene: Dict[str, Any], neighbors: int) -> List[Dict[str, Any]]:
+    """Return up to ``neighbors`` adjacent scenes on each side, in session order.
+
+    Each entry is ``{"offset": signed distance, "scene": scene dict}``. Only
+    the active agent's store is consulted.
+    """
+
+    if neighbors <= 0:
+        return []
+    session_id = str(scene.get("session_id") or "")
+    scene_id = str(scene.get("scene_id") or "")
+    if not session_id or not scene_id:
+        return []
+    ordered = sorted(
+        (item.model_dump() for item in get_session_scenes(session_id)),
+        key=lambda item: (
+            item.get("scene_seq") if item.get("scene_seq") is not None else item.get("turn") or 0,
+            str(item.get("ts") or ""),
+            str(item.get("scene_id") or ""),
+        ),
+    )
+    position = next((i for i, item in enumerate(ordered) if item.get("scene_id") == scene_id), None)
+    if position is None:
+        return []
+    start = max(0, position - neighbors)
+    return [
+        {"offset": index - position, "scene": ordered[index]}
+        for index in range(start, min(len(ordered), position + neighbors + 1))
+        if index != position
+    ]
 
 
 def get_scene_context(scene_id: str, source_agent: Optional[str] = None) -> Dict[str, Any]:

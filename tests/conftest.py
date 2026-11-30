@@ -7,3 +7,22 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 os.environ.setdefault("TITAN_DEDUP_ENABLED", "false")
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _reset_process_read_state():
+    """Give every test a fresh read session, read cache and query-vector cache."""
+
+    from app.embedding.embedder import clear_query_embedding_cache
+    from app.runtime.read_cache import reset_read_cache
+    from app.runtime.read_session import reset_read_session
+
+    reset_read_session()
+    reset_read_cache()
+    clear_query_embedding_cache()
+    yield
+    reset_read_session()
+    reset_read_cache()
+    clear_query_embedding_cache()

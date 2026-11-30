@@ -1,9 +1,11 @@
+from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator, List, Optional
 from pathlib import Path
 import os
+import threading
 import requests
 import yaml
 import numpy as np
@@ -131,14 +133,117 @@ def query_embedding_reuse_scope() -> Iterator[None]:
         _QUERY_EMBEDDING_REUSE.reset(token)
 
 
+class _QueryEmbeddingCache:
+    """Process-wide LRU of query vectors, keyed per text and provider identity.
+
+    Embeddings depend only on the provider and the exact text, never on store
+    contents, so a provider or configuration change is the only invalidation.
+    """
+
+    def __init__(self, max_entries: int) -> None:
+        self.max_entries = max(0, int(max_entries))
+        self._entries: "OrderedDict[tuple[Any, str], np.ndarray]" = OrderedDict()
+        self._lock = threading.Lock()
+        self.hits = 0
+        self.misses = 0
+
+    def embed(
+        self,
+        texts: List[str],
+        embed_fn: Callable[[List[str]], List[np.ndarray]],
+    ) -> List[np.ndarray]:
+        config = load_embedding_config()
+        identity = _embedding_provider_identity(config)
+        try:
+            hash(identity)
+        except TypeError:
+            return embed_fn(list(texts))
+        provider = dict(config.get(str(config.get("current", "ollama")), {}) or {})
+        configured_dim = provider.get("dimensions", provider.get("dimension"))
+
+        found: dict[str, np.ndarray] = {}
+        with self._lock:
+            for text in texts:
+                vector = self._entries.get((identity, text))
+                if vector is not None:
+                    self._entries.move_to_end((identity, text))
+                    found[text] = vector
+            self.hits += sum(1 for text in texts if text in found)
+            self.misses += sum(1 for text in texts if text not in found)
+        missing = list(dict.fromkeys(text for text in texts if text not in found))
+        if missing:
+            fetched = _validated_vectors(
+                embed_fn(list(missing)),
+                expected_count=len(missing),
+                configured_dim=configured_dim,
+            )
+            fresh = dict(zip(missing, fetched))
+            sizes = {int(vector.size) for vector in (*found.values(), *fresh.values())}
+            if len(sizes) > 1:
+                # Never mix vectors from different realized dimensions.
+                return [vector.copy() for vector in _validated_vectors(
+                    embed_fn(list(texts)), expected_count=len(texts), configured_dim=configured_dim,
+                )]
+            found.update(fresh)
+            try:
+                identity_after = _embedding_provider_identity(load_embedding_config())
+            except Exception:
+                identity_after = None
+            # A configuration change during the call keeps the result private.
+            if identity_after == identity:
+                with self._lock:
+                    for text, vector in fresh.items():
+                        self._entries[(identity, text)] = vector
+                        self._entries.move_to_end((identity, text))
+                    while len(self._entries) > self.max_entries:
+                        self._entries.popitem(last=False)
+        return [found[text].copy() for text in texts]
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+
+_QUERY_EMBEDDING_CACHE: Optional[_QueryEmbeddingCache] = None
+_QUERY_EMBEDDING_CACHE_LOCK = threading.Lock()
+
+
+def _query_embedding_cache() -> _QueryEmbeddingCache:
+    """``TITAN_QUERY_EMBED_CACHE_SIZE`` sets the entry count; 0 disables it."""
+
+    global _QUERY_EMBEDDING_CACHE
+    with _QUERY_EMBEDDING_CACHE_LOCK:
+        if _QUERY_EMBEDDING_CACHE is None:
+            try:
+                size = int(os.getenv("TITAN_QUERY_EMBED_CACHE_SIZE", "").strip() or 256)
+            except ValueError:
+                size = 256
+            _QUERY_EMBEDDING_CACHE = _QueryEmbeddingCache(size)
+        return _QUERY_EMBEDDING_CACHE
+
+
+def clear_query_embedding_cache() -> None:
+    """Drop every cached query vector and re-read the size setting."""
+
+    global _QUERY_EMBEDDING_CACHE
+    with _QUERY_EMBEDDING_CACHE_LOCK:
+        _QUERY_EMBEDDING_CACHE = None
+
+
 def embed_query_inputs(
     texts: List[str],
     embed_fn: Callable[[List[str]], List[np.ndarray]],
 ) -> List[np.ndarray]:
+    provider_fn = embed_fn
+    # Only the real provider is cached; any substitute (a test double, a
+    # wrapper) is called directly so its behaviour is never masked.
+    if embed_fn is _REAL_EMBED and texts:
+        cache = _query_embedding_cache()
+        if cache.max_entries:
+            provider_fn = lambda inputs: cache.embed(inputs, embed_fn)  # noqa: E731
     reuse = _QUERY_EMBEDDING_REUSE.get()
     if reuse is None:
-        return embed_fn(texts)
-    return reuse.embed(texts, embed_fn)
+        return provider_fn(texts)
+    return reuse.embed(texts, provider_fn)
 
 
 def load_embedding_config() -> dict:
@@ -241,3 +346,8 @@ def embed(texts: List[str]) -> List[np.ndarray]:
         )
     else:
         raise ValueError(f"Unsupported embedding backend: {current}")
+
+
+# The production provider. ``embed_query_inputs`` caches only calls made with
+# this exact function, which callers such as the retriever import directly.
+_REAL_EMBED = embed

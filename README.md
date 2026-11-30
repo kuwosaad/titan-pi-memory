@@ -103,6 +103,14 @@ The agent uses Titan's recall and scene tools. Tool names and prefixes vary by
 integration; retrieved memories are historical evidence, so verify them against
 current code before acting.
 
+MCP keeps the existing response format by default. To try shorter replies, set
+`TITAN_MCP_READ_FORMAT=cards` in the MCP server environment and start a fresh
+server process. In Claude Code, use a fresh Titan daemon and check that the MCP
+`doctor` tool reports `mcp_read_format: cards`. Where the live tool supports it,
+you can also request `detail="cards"` on memory reads or `detail="transcript"` on
+a scene read. `get_scene_context` with `detail="full"` returns the full scene
+record when the scene exists.
+
 Treat memory IDs and scene IDs as opaque addresses. New scene-backed memories
 use stable scene-qualified IDs so delayed extraction retries cannot collide
 with another scene that reused a legacy turn number.

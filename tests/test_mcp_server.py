@@ -11,6 +11,15 @@ from entrypoints import mcp_server
 
 
 class MCPServerTests(unittest.IsolatedAsyncioTestCase):
+    """The pre-cards contract. Under TITAN_MCP_READ_FORMAT=legacy every read
+    tool must still satisfy these tests unchanged; card defaults are covered
+    in tests/test_mcp_read_context.py."""
+
+    def setUp(self):
+        legacy = patch.dict(mcp_server.os.environ, {"TITAN_MCP_READ_FORMAT": "legacy"})
+        legacy.start()
+        self.addCleanup(legacy.stop)
+
     async def test_trace_text_limit_applies_after_credential_redaction(self):
         prefix = "a" * 11_950
         fixture = prefix + "\n-----BEGIN PRIVATE KEY-----\n" + "b" * 100 + "\n-----END PRIVATE KEY-----"

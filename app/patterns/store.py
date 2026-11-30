@@ -9,6 +9,7 @@ from typing import Any, ContextManager, List, Optional, Sequence
 
 from app.storage.sqlite_schema import ensure_pattern_tables
 from app.storage.sqlite import sqlite_connection
+from app.runtime.read_cache import bump_store_version
 
 from .errors import PatternStorageUnavailable, PatternValidation
 from .models import Pattern, PatternApplication, PatternEvidence, now_iso
@@ -81,6 +82,7 @@ class PatternStore:
             self._insert_pattern(conn, pattern)
             self._replace_evidence(conn, pattern.id, evidence)
             conn.commit()
+        bump_store_version()
         return pattern
 
     def get_pattern(self, pattern_id: str) -> Optional[Pattern]:
@@ -133,6 +135,7 @@ class PatternStore:
                 raise KeyError(f"Pattern not found: {pattern_id}")
             row = conn.execute("SELECT * FROM patterns WHERE id = ?", (pattern_id,)).fetchone()
             conn.commit()
+        bump_store_version()
         pattern = self._row_to_pattern(row) if row else None
         if pattern is None:
             raise KeyError(f"Pattern not found: {pattern_id}")
@@ -154,6 +157,7 @@ class PatternStore:
                 raise PatternValidationError("Only accepted patterns can be restored to candidate")
             row = conn.execute("SELECT * FROM patterns WHERE id = ?", (pattern_id,)).fetchone()
             conn.commit()
+        bump_store_version()
         pattern = self._row_to_pattern(row) if row else None
         if pattern is None:
             raise KeyError(f"Pattern not found: {pattern_id}")

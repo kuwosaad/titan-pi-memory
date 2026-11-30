@@ -13,6 +13,7 @@ from typing import Any, Iterator
 
 from .memories import JsonMemoryRepository, SqliteMemoryRepository, _MEMORIES_LOCK
 from .sessions import atomic_write_text, interprocess_lock
+from app.runtime.read_cache import bump_store_version
 
 _SCOPE_FIELDS = ("scope", "project", "project_id", "project_path", "repository", "entity_id", "subject", "attribute", "speaker_focus", "memory_kind")
 _DDL = """CREATE TABLE IF NOT EXISTS memory_supersessions (
@@ -112,7 +113,8 @@ def record_supersession(repo: Any, *, source: str, old_id: str, new_id: str, evi
                 return existing
             link = dict(source=source, old_id=old_id, new_id=new_id, evidence=evidence, created_at=datetime.now(timezone.utc).isoformat())
             conn.execute("INSERT INTO memory_supersessions VALUES (:source, :old_id, :new_id, :evidence, :created_at)", link)
-            return link
+        bump_store_version()
+        return link
     if isinstance(repo, JsonMemoryRepository):
         path = _json_path(repo)
         with _json_write_lock(path):
@@ -124,7 +126,8 @@ def record_supersession(repo: Any, *, source: str, old_id: str, new_id: str, evi
             link = dict(source=source, old_id=old_id, new_id=new_id, evidence=evidence, created_at=datetime.now(timezone.utc).isoformat())
             links.append(link)
             atomic_write_text(path, json.dumps(links, ensure_ascii=False, indent=2))
-            return link
+        bump_store_version()
+        return link
     raise TypeError("unsupported memory repository")
 
 

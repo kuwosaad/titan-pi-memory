@@ -21,21 +21,8 @@ def _memory_line(hit: Dict[str, Any], prefix: str) -> str:
     return f"{prefix}[{label}{stream}/{mem_type}{status}] {text}"
 
 
-def build_memory_notes(
-    hits: List[Dict[str, Any]],
-    max_items: Optional[int] = None,
-    max_chars: Optional[int] = None,
-    cluster_mode: bool = False,
-    included_hits: Optional[List[Dict[str, Any]]] = None,
-) -> str:
-    if not hits:
-        return ""
-
-    settings = load_settings()
-    max_items = settings.get("notes_max_items", 6) if max_items is None else max_items
-    max_chars = settings.get("notes_max_chars", 700) if max_chars is None else max_chars
-    if max_items <= 0 or max_chars <= 0:
-        return ""
+def select_display_hits(hits: List[Dict[str, Any]], max_items: int) -> List[Dict[str, Any]]:
+    """Order hits for display: visible, grouped, with reserved source passages."""
 
     # Preserve the retriever’s selected order, including diversity or facet coverage.
     filtered = []
@@ -61,6 +48,26 @@ def build_memory_notes(
         prioritized = [facts[0], *reserved]
         selected = {id(hit) for hit in prioritized}
         filtered = prioritized + [hit for hit in filtered if id(hit) not in selected]
+    return filtered
+
+
+def build_memory_notes(
+    hits: List[Dict[str, Any]],
+    max_items: Optional[int] = None,
+    max_chars: Optional[int] = None,
+    cluster_mode: bool = False,
+    included_hits: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    if not hits:
+        return ""
+
+    settings = load_settings()
+    max_items = settings.get("notes_max_items", 6) if max_items is None else max_items
+    max_chars = settings.get("notes_max_chars", 700) if max_chars is None else max_chars
+    if max_items <= 0 or max_chars <= 0:
+        return ""
+
+    filtered = select_display_hits(hits, max_items)
 
     if cluster_mode and any(h.get("cluster_id") is not None for h in filtered):
         return _build_clustered_notes(filtered, max_items, max_chars, included_hits)

@@ -172,10 +172,11 @@ def build_extract_system_prompt(
 ) -> str:
     user_name = _display_name(user_display_name, DEFAULT_USER_DISPLAY_NAME)
     assistant_name = _display_name(assistant_display_name, DEFAULT_ASSISTANT_DISPLAY_NAME)
+    # The configurable identity goes last so every install shares the static
+    # policy blocks as a byte-identical, cacheable prompt prefix.
     return "\n\n".join(
         [
             ROLE_BLOCK,
-            _identity_block(user_name, assistant_name),
             EVIDENCE_LOOP_BLOCK,
             LIFECYCLE_BLOCK,
             MEMORY_CONTRACT_BLOCK,
@@ -184,6 +185,7 @@ def build_extract_system_prompt(
             MEMORY_FEATURES_BLOCK,
             OUTPUT_BLOCK,
             EXAMPLES_BLOCK,
+            _identity_block(user_name, assistant_name),
         ]
     )
 
