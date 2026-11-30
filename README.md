@@ -4,6 +4,18 @@
 
 <h1 align="center">Titan Memory</h1>
 <p align="center"><strong>Local-first multi-agent memory for coding agents.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/kuwosaad/titan-pi-memory/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/kuwosaad/titan-pi-memory/tests.yml?branch=main&style=flat-square&label=tests" alt="Tests" /></a>
+  <a href="https://www.npmjs.com/package/titan-pi-memory"><img src="https://img.shields.io/npm/v/titan-pi-memory?style=flat-square&color=7c3aed&label=npm" alt="npm version" /></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+" />
+  <a href="docs/benchmarks/longmemeval-s.md"><img src="https://img.shields.io/badge/LongMemEval--S-97.2%25-db2777?style=flat-square" alt="LongMemEval-S 97.2% (dev set)" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/kuwosaad/titan-pi-memory?style=flat-square&color=64748b" alt="License" /></a>
+</p>
+
+<p align="center">
+  <sub><b>Works with</b> &nbsp; Pi · Codex · Claude Code · OpenCode · Grok · Hermes Agent · BB</sub>
+</p>
 <p align="center">
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#get-started">Get started</a> ·
@@ -35,10 +47,11 @@ reader models, the top four readers score:
 | Claude Sonnet 5.5 | 93.6% |
 | GPT-6.2 Sol | 93.4% |
 
-Scored with the official rubric and one judge. **R5 was tuned on these same 500
-cases, so these are development-set results, not a held-out score.** See the
-[full LongMemEval-S report](docs/benchmarks/longmemeval-s.md) for all readers,
-speed, and method.
+> [!NOTE]
+> Scored with the official rubric and one judge. **R5 was tuned on these same 500
+> cases, so these are development-set results, not a held-out score.** See the
+> [full LongMemEval-S report](docs/benchmarks/longmemeval-s.md) for all readers,
+> speed, and method.
 
 ## What Titan does
 
@@ -53,6 +66,18 @@ speed, and method.
   each result's source identity. Writes stay with the active agent.
 - **Makes memory inspectable.** Browse recent records, explore similarity graphs,
   and review evidence-backed pattern candidates.
+
+### How it works
+
+```mermaid
+flowchart LR
+    A["Coding agent<br/>Pi · Codex · Claude Code · ..."] -->|session activity| B[Capture adapter]
+    B --> C[Extraction model]
+    C -->|durable memories| D[("Local store<br/>~/.titan/agents/&lt;agent&gt;")]
+    D -->|semantic search| E[Recall + scene evidence]
+    E -->|MCP tools| A
+    D -.->|read-only| F[BB explorer]
+```
 
 Titan is local-first: memory stores live on your machine. Extraction and embedding
 requests may go to an external provider, depending on your configuration.
@@ -100,8 +125,11 @@ Ask your connected agent questions such as:
 > What constraints should I remember before changing the storage layer?
 
 The agent uses Titan's recall and scene tools. Tool names and prefixes vary by
-integration; retrieved memories are historical evidence, so verify them against
-current code before acting.
+integration.
+
+> [!TIP]
+> Retrieved memories are historical evidence. Verify them against current code
+> before acting on them.
 
 MCP keeps the existing response format by default. To try shorter replies, set
 `TITAN_MCP_READ_FORMAT=cards` in the MCP server environment and start a fresh
@@ -115,7 +143,9 @@ Treat memory IDs and scene IDs as opaque addresses. New scene-backed memories
 use stable scene-qualified IDs so delayed extraction retries cannot collide
 with another scene that reused a legacy turn number.
 
-In Pi, you can also use commands directly:
+<details>
+<summary><b>Pi slash commands</b></summary>
+
 
 | Command | Purpose |
 | --- | --- |
@@ -127,6 +157,8 @@ In Pi, you can also use commands directly:
 | `/titan-dashboard` | Inspect memory and pipeline health in the terminal |
 | `/titan-clusters` | Explore groups of related memories |
 | `/memory-sync` | Start a guided import from local agent history |
+
+</details>
 
 **Patterns** are proposed conclusions supported by multiple memories and scenes.
 You can inspect candidates and explicitly accept or reject them. Automatic mining
@@ -198,11 +230,12 @@ Each agent owns its writes. Default federated recall searches valid namespaces
 under `~/.titan/agents` and preserves `source_agent` so a memory can be traced
 back to the right store and scene.
 
-**Local storage does not mean offline processing.** With cloud extraction,
-captured content is sent to that provider. With cloud embeddings, memory/query
-text is sent to the embedding provider. Capture scope and redaction vary by
-adapter; consult its privacy guide. Local Ollama backends are configurable for
-both roles.
+> [!IMPORTANT]
+> **Local storage does not mean offline processing.** With cloud extraction,
+> captured content is sent to that provider. With cloud embeddings, memory/query
+> text is sent to the embedding provider. Capture scope and redaction vary by
+> adapter; consult its privacy guide. Local Ollama backends are configurable for
+> both roles.
 
 Capture and extraction are separate steps. A connected plugin does not guarantee
 that new memories are being extracted: missing credentials, unavailable models,
@@ -248,6 +281,12 @@ against the source. The bb explorer ships only its read-only Python bridge.
 The Pi npm package, standalone npm CLI, and Python CLI have separate packaging
 paths. See [repository ownership](docs/repository-ownership.md) and the
 [CLI distribution guide](docs/pypi_titan_memory_cli.md) before preparing a release.
+
+## Contributing
+
+Contributions are welcome. Read the [contributing guide](.github/CONTRIBUTING.md)
+before opening a pull request, and report security issues privately as described
+in the [security policy](.github/SECURITY.md).
 
 ## Links
 
