@@ -73,7 +73,7 @@ reader models, the top four readers score:
 flowchart LR
     A["Coding agent<br/>Pi · Codex · Claude Code · ..."] -->|session activity| B[Capture adapter]
     B --> C[Extraction model]
-    C -->|durable memories| D[("Local store<br/>~/.titan/agents/&lt;agent&gt;")]
+    C -->|durable memories| D[("Local store<br/>~/.titan/agents/*")]
     D -->|semantic search| E[Recall + scene evidence]
     E -->|MCP tools| A
     D -.->|read-only| F[BB explorer]
