@@ -207,11 +207,11 @@ def _cached_read(fn, on_hit=None, /, *args, store_version=None, **kwargs):
     ``on_hit`` replays the lookup's bookkeeping when a cached value is reused.
     """
 
-    from app.retrieval_pipeline.retriever import track_embedding_fallback
+    from app.retrieval_pipeline.retriever import track_retrieval_degradation
 
     version = _store_version() if store_version is None else store_version
     key = (fn, version, date.today().isoformat(), freeze(args), freeze(kwargs))
-    with track_embedding_fallback() as status:
+    with track_retrieval_degradation() as status:
         return get_read_cache().get_or_compute(
             key, lambda: fn(*args, **kwargs), cacheable=lambda _: not status.degraded, on_hit=on_hit,
         )
@@ -404,6 +404,7 @@ async def query_memories(
     )
     cards = result.get("cards") or []
     pattern_brief = result.get("pattern_brief") or ""
+    pattern_refs = result.get("pattern_refs") or []
     if max_chars is None:
         card_chars = UNBOUNDED_CHARS
     else:
@@ -412,7 +413,7 @@ async def query_memories(
     text, delivered, shown = render_cards(
         cards,
         active_agent=_RUNTIME_CONTEXT.agent_name,
-        max_items=len(cards) if max_items is None else max_items,
+        max_items=len(cards) if max_items is None else max(0, max_items - len(pattern_refs)),
         max_chars=card_chars,
         is_seen=None if force_full else session.memory_seen,
     )
@@ -420,8 +421,8 @@ async def query_memories(
         session.mark_memory(key)
     parts = [pattern_brief, text or result.get("notice") or ""]
     payload = {"count": shown, "brief": "\n\n".join(part for part in parts if part)}
-    if result.get("pattern_refs"):
-        payload["pattern_refs"] = result["pattern_refs"]
+    if pattern_refs:
+        payload["pattern_refs"] = pattern_refs
     return _finish_read(payload, session)
 
 

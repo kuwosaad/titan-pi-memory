@@ -126,7 +126,12 @@ def render_cards(
         key = memory_key(card, active_agent)
         if is_seen is not None and is_seen(key):
             # A passage has no memory id; its scene is the address to reuse.
-            block = [f"{count + 1}. {already_returned(str(card.get('id') or card.get('scene_id') or key[1]))}"]
+            address = str(card.get("id") or card.get("scene_id") or key[1])
+            pointer = already_returned(address)
+            source = key[0]
+            if source and source != active_agent:
+                pointer += f" agent={source}"
+            block = [f"{count + 1}. {pointer}"]
             full = False
         else:
             block = _card_lines(card, count + 1, active_agent, snippet_chars, passage_chars)

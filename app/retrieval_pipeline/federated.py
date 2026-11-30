@@ -333,7 +333,12 @@ class FederatedRecall:
         **kwargs: Any,
     ) -> list[dict[str, Any]]:
         from app.embedding.embedder import query_embedding_reuse_scope
-        from app.retrieval_pipeline.retriever import retrieve_memories, _source_passage_hits, _combine_source_hits
+        from app.retrieval_pipeline.retriever import (
+            _combine_source_hits,
+            _source_passage_hits,
+            mark_retrieval_degraded,
+            retrieve_memories,
+        )
 
         if int(limit) <= 0:
             return []
@@ -372,6 +377,7 @@ class FederatedRecall:
                 except Exception as exc:
                     if source_agent == self.active_agent:
                         raise
+                    mark_retrieval_degraded()
                     LOGGER.warning("Skipping unreadable Titan namespace %s: %s", source_agent, exc)
                     continue
                 for hit in source_hits:

@@ -1,6 +1,6 @@
 {
   "name": "titan-memory-cli",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Titan Memory CLI and local-first memory runtime for coding agents",
   "keywords": [
     "memory",

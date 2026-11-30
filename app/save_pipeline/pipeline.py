@@ -2500,8 +2500,8 @@ def _select_card_hits(
     settings: Dict[str, Any],
     cluster_mode: bool,
     *,
-    pattern_chars: int,
-    pattern_items: int,
+    max_chars: Optional[int],
+    max_items: Optional[int],
     patterns_allowed: bool,
 ) -> tuple[List[Dict[str, Any]], str, List[Dict[str, Any]]]:
     """Choose card records and patterns as a superset of the legacy brief.
@@ -2510,7 +2510,7 @@ def _select_card_hits(
     same budgets, same order), plus at most ``CARD_EXTRA_PASSAGES`` reserved
     source passages that brief ranked but skipped only for lack of space,
     kept at their display position. Patterns are the union of those the brief
-    would show and a small reserved share.
+    would show and a small reserved share, subject to explicit limits.
     """
 
     from app.retrieval_pipeline.brief import select_display_hits
@@ -2548,14 +2548,16 @@ def _select_card_hits(
     shown = {identity(hit) for hit in included}
     included += [hit for hit in legacy_hits if identity(hit) not in shown]
 
+    if not patterns_allowed or max_chars == 0 or max_items == 0:
+        return included, "", []
+
     pattern_brief = ""
     included_patterns: List[Dict[str, Any]] = []
     legacy_remaining_chars = legacy_chars - len(legacy_brief) - (2 if legacy_brief else 0)
     legacy_remaining_items = legacy_items - len(legacy_hits)
-    reserved_chars = min(CARD_PATTERN_CHARS, pattern_chars)
-    reserved_items = min(CARD_PATTERN_ITEMS, pattern_items)
-    if patterns_allowed and (reserved_chars > 0 and reserved_items > 0
-                             or legacy_remaining_chars > 0 and legacy_remaining_items > 0):
+    reserved_chars = min(CARD_PATTERN_CHARS, legacy_chars if max_chars is None else max_chars)
+    reserved_items = min(CARD_PATTERN_ITEMS, legacy_items if max_items is None else max_items)
+    if reserved_chars > 0 and reserved_items > 0 or legacy_remaining_chars > 0 and legacy_remaining_items > 0:
         try:
             from app.patterns.brief import build_pattern_brief
             from app.patterns.retrieval import record_pattern_applications, retrieve_accepted_patterns
@@ -2578,8 +2580,14 @@ def _select_card_hits(
                     len(build_pattern_brief([hit], max_items=1, max_chars=10**6)) - len("PATTERN BRIEF:")
                     for hit in selected
                 )
-                pattern_brief = build_pattern_brief(selected, max_items=len(selected), max_chars=budget)
-            included_patterns = selected
+                pattern_brief = build_pattern_brief(
+                    selected,
+                    max_items=len(selected) if max_items is None else min(len(selected), max_items),
+                    max_chars=budget if max_chars is None else min(budget, max_chars),
+                    included_hits=included_patterns,
+                )
+            else:
+                included_patterns = reserved
             if included_patterns:
                 record_pattern_applications(query, included_patterns)
         except Exception as exc:
@@ -2686,7 +2694,8 @@ def retrieve_memory_brief(
     if detail == "cards":
         included_hits, pattern_brief, included_patterns = _select_card_hits(
             hits, safe_query, settings, cluster_mode,
-            pattern_chars=brief_budget, pattern_items=item_budget,
+            max_chars=brief_budget if max_chars is not None else None,
+            max_items=item_budget if max_items is not None else None,
             patterns_allowed=active_agent in selected_sources,
         )
         from app.retrieval_pipeline.cards import card_from_memory
