@@ -12,6 +12,7 @@ from .models import Scene, validate_scene_evidence_payload
 from .sessions import BASE_DIR, MEMORIES_DIR, read_json, write_json
 from . import sessions as _sessions
 from .sqlite import sqlite_connection
+from app.runtime.read_cache import bump_store_version
 from .sqlite_schema import ensure_memory_store_metadata, ensure_scene_readable_views
 
 
@@ -484,6 +485,8 @@ class JsonSceneRepository:
                     changed = True
             if changed:
                 write_json(self._path, retained)
+        if changed:
+            bump_store_version()
         return scenes
 
     def get_scene(self, scene_id: str) -> Optional[Dict[str, Any]]:
@@ -743,6 +746,8 @@ class SqliteSceneRepository:
             except Exception:
                 conn.rollback()
                 raise
+        if pending_order:
+            bump_store_version()
         return scenes
 
     def get_scene(self, scene_id: str) -> Optional[Dict[str, Any]]:

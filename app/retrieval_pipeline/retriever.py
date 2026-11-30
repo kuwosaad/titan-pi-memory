@@ -1,8 +1,10 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 import logging
 import re
 from dataclasses import dataclass, replace
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 import numpy as np
 
@@ -18,6 +20,33 @@ from app.storage.memories import (
 from app.storage.repository import CandidateFilters, MemoryStore
 
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass
+class _EmbeddingFallbackStatus:
+    degraded: bool = False
+
+
+_EMBEDDING_FALLBACK: ContextVar[Optional[_EmbeddingFallbackStatus]] = ContextVar(
+    "titan_embedding_fallback", default=None,
+)
+
+
+@contextmanager
+def track_embedding_fallback() -> Iterator[_EmbeddingFallbackStatus]:
+    """Record whether retrieval had to continue without an embedding."""
+    status = _EmbeddingFallbackStatus()
+    token = _EMBEDDING_FALLBACK.set(status)
+    try:
+        yield status
+    finally:
+        _EMBEDDING_FALLBACK.reset(token)
+
+
+def _mark_embedding_fallback() -> None:
+    status = _EMBEDDING_FALLBACK.get()
+    if status is not None:
+        status.degraded = True
 
 
 @dataclass(frozen=True)
@@ -1463,6 +1492,7 @@ def _retrieve_memories_impl(
         query_vector = query_embeddings[0]
         direct_aspect_vectors = query_embeddings
     except Exception as exc:
+        _mark_embedding_fallback()
         LOGGER.warning("Embedding backend unavailable for query embedding; falling back to keyword retrieval: %s", exc)
         return _hydrate_retrieval_hits(_group_display_hits(_keyword_fallback_hits(
             filtered, query, len(filtered),
@@ -1499,6 +1529,7 @@ def _retrieve_memories_impl(
         try:
             embedded = embed(missing_texts)
         except Exception as exc:
+            _mark_embedding_fallback()
             LOGGER.warning("Embedding backend unavailable for candidate embeddings; continuing with stored vectors only: %s", exc)
             embedded = []
         for pos, vector in enumerate(embedded[:len(missing_indices)]):

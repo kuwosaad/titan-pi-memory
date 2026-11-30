@@ -166,6 +166,28 @@ step2:
 notes_max_items: 6
 notes_max_chars: 700
 
+# MCP Read Format
+# Default response format of query_memories, get_recent_memories and
+# get_scene_context when a call passes no `detail`:
+#   legacy - exactly the pre-cards responses (compact brief, full records,
+#            full scene record, limit 20), the default
+#   cards  - compact two-line cards and scene transcripts
+# Environment override: TITAN_MCP_READ_FORMAT.
+mcp_read_format: legacy
+
+# MCP Read Session Settings
+# Per MCP connection, the read tools track what they already returned in the
+# cards/transcript formats so repeats come back as one-line pointers, and count
+# returned characters for a soft budget note. The state resets at conversation
+# boundaries seen by ingest (start, clear, compaction) and after inactivity.
+# Environment overrides: TITAN_SESSION_CHAR_BUDGET, TITAN_SESSION_SOFT_RATIO,
+# TITAN_SESSION_IDLE_RESET_SECONDS, TITAN_SESSION_DEDUP.
+read_session:
+  char_budget: 60000        # characters per session; 0 disables the budget note
+  soft_ratio: 0.7           # fraction of char_budget at which the note appears
+  idle_reset_seconds: 1800  # forget delivered items after this much inactivity; 0 never
+  dedup_enabled: true       # false always returns full text for repeats
+
 # Pattern Generation Settings
 patterns:
   enabled: true

@@ -91,15 +91,30 @@ Titan supplies searchable pointers and source scenes.
 
 ## Tool map
 
-- `titan-memory_query_memories`: retrieve possible pointers with a bounded initial
-  result set.
-- `titan-memory_get_recent_memories`: recover chronology and recent orientation.
-- `titan-memory_get_scene_context`: open source evidence with preserved provenance.
+- `titan-memory_query_memories`: search for leads and scene pointers.
+- `titan-memory_get_recent_memories`: recover chronology when this tool is available.
+- `titan-memory_get_scene_context`: open one Scene with its provenance.
 - `titan-memory_store_trace_packet`: preserve a significant distilled outcome.
 
-Follow the live tool schema. Titan is the recall layer; the agent owns anchor
-extraction, hypothesis testing, connection inference, search-path choice, and the
-stopping decision.
+Follow the live tool schema. If the MCP tools support it, pass `detail="cards"`
+for compact search or recent results and `detail="transcript"` for a compact
+Scene. On that MCP tool, `get_scene_context` with `detail="full"` always returns
+the full scene record when the Scene exists. If the tool provides the original
+brief or records, follow the scene pointers in those results.
+
+## Context budget
+
+- Open only scenes that can change the conclusion.
+- If a card or transcript returns `[Already returned earlier in this session: <id>]`,
+  reuse the earlier text. Pass `force_full=true` if you need that text again and
+  the tool supports the option.
+- When a read-budget note appears, stop broadening and synthesize from the scenes
+  already opened.
+- Never edit or rewrite earlier conversation turns to save tokens; history is
+  append-only.
+
+Titan supplies recall. The agent chooses the leads to follow, tests hypotheses,
+and decides when the evidence is sufficient.
 
 ## Routing
 

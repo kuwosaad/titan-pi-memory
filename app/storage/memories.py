@@ -15,6 +15,7 @@ from .repository import CandidateFilters, MemoryStore
 from .sessions import BASE_DIR, MEMORIES_DIR, read_json, write_json
 from . import sessions as _sessions
 from .sqlite import sqlite_connection
+from app.runtime.read_cache import bump_store_version
 from .sqlite_schema import ensure_memory_readable_views, ensure_memory_store_metadata, ensure_pattern_tables
 
 
@@ -282,6 +283,7 @@ class JsonMemoryRepository:
     def save_all_memories(self, memories: List[Dict[str, Any]]) -> None:
         with _MEMORIES_LOCK:
             write_json(self._path, memories)
+        bump_store_version()
 
     def append_memories(self, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if not records:
@@ -337,6 +339,8 @@ class JsonMemoryRepository:
 
             if changed:
                 write_json(self._path, retained)
+        if changed:
+            bump_store_version()
         return accepted
 
     def get_recent_memories(self, limit: Optional[int] = 8, session_id: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -774,6 +778,8 @@ class SqliteMemoryRepository:
             except Exception:
                 conn.rollback()
                 raise
+        if inserted_rows:
+            bump_store_version()
         return accepted
 
     def load_all_memories(self) -> List[Dict[str, Any]]:

@@ -6,12 +6,14 @@ import sqlite3
 import sys
 import os
 import threading
+from datetime import date
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any, Optional
 
 import yaml
 from mcp.server import FastMCP
+from mcp.server.fastmcp import Context
 from pydantic import Field, ValidationError
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -31,8 +33,20 @@ from app.graph.adapter import inspect_memory_clusters, analyze_memory_clusters
 from app.patterns import adapter as patterns_api
 from app.patterns.errors import PatternError
 from app.patterns.adapter import export_pattern_bundle, import_pattern_bundle
+from app.retrieval_pipeline.cards import (
+    DEFAULT_SCENE_CHARS,
+    card_from_memory,
+    memory_key,
+    neighbor_header,
+    render_cards,
+    render_scene,
+)
+from app.runtime.read_cache import freeze, get_read_cache, store_fingerprint
+from app.runtime.conversation_epoch import epoch_path, read_epoch
+from app.runtime.read_session import ReadSession, SceneDelivery, already_returned, get_read_session
 from app.save_pipeline.pipeline import (
     get_scene_context as build_scene_context,
+    get_scene_neighbors,
     handle_trace_packet,
     ingest_trace_event,
     retrieve_memory_brief,
@@ -50,6 +64,9 @@ from integrations.codex_titan_plugin.pending_recovery import (
     recover_pending_sessions,
 )
 
+
+DEFAULT_RECENT_CHARS = 2000
+UNBOUNDED_CHARS = 10**9
 
 server = FastMCP("titan-memory")
 
@@ -167,30 +184,120 @@ def _serialize_memory(mem: Any) -> dict:
     return serialize_public_memory(mem)
 
 
-@server.tool()
-async def query_memories(
-    session_id: Optional[str] = None,
-    limit: int = 20,
-    query: Optional[str] = None,
-    mode: Optional[str] = None,
-    sources: Optional[list[str] | str] = None,
-    detail: str = "compact",
-    max_items: Optional[int] = None,
-    max_chars: Optional[int] = None,
-) -> dict:
-    """Search memories with a bounded brief and scene pointers by default.
+def _store_version() -> tuple:
+    """Identify the current contents of every store a read can touch."""
 
-    Set detail="full" for public memory records; get_scene_context expands a
-    specific scene. max_items and max_chars bound the generated brief, and
-    max_items also bounds pointers in compact search results. Zero disables
-    that budget. With no query, compact mode summarizes recent records
-    without semantic embedding; full mode returns recent public records.
+    paths = [
+        _RUNTIME_CONTEXT.memory_db_path.parent,
+        _RUNTIME_CONTEXT.base_dir / "out" / "memories",
+        _RUNTIME_CONTEXT.settings_path,
+    ]
+    if _RUNTIME_CONTEXT.embedding_config_path is not None:
+        paths.append(_RUNTIME_CONTEXT.embedding_config_path)
+    agents_dir = _RUNTIME_CONTEXT.shared_home / "agents"
+    if agents_dir.is_dir():
+        paths.extend(sorted(child / "out" / "memories" for child in agents_dir.iterdir() if child.is_dir()))
+    return store_fingerprint(dict.fromkeys(paths))
+
+
+def _cached_read(fn, on_hit=None, /, *args, store_version=None, **kwargs):
+    """Reuse a read-only lookup until any store changes.
+
+    The callable is part of the key, and the date bounds relative-date queries.
+    ``on_hit`` replays the lookup's bookkeeping when a cached value is reused.
     """
-    if detail not in ("compact", "full"):
-        return _mcp_bad_request(ValueError("detail must be 'compact' or 'full'"))
-    for name, value, minimum, maximum in (("limit", limit, 1, 100), ("max_items", max_items, 0, 100), ("max_chars", max_chars, 0, 20000)):
-        if value is not None and not minimum <= value <= maximum:
-            return _mcp_bad_request(ValueError(f"{name} must be between {minimum} and {maximum}"))
+
+    from app.retrieval_pipeline.retriever import track_embedding_fallback
+
+    version = _store_version() if store_version is None else store_version
+    key = (fn, version, date.today().isoformat(), freeze(args), freeze(kwargs))
+    with track_embedding_fallback() as status:
+        return get_read_cache().get_or_compute(
+            key, lambda: fn(*args, **kwargs), cacheable=lambda _: not status.degraded, on_hit=on_hit,
+        )
+
+
+def _cached_neighbors(owner: str, scene: dict, neighbors: int, store_version: tuple) -> list:
+    """Adjacent scenes, cached under small identifiers rather than the scene body."""
+
+    key = (
+        get_scene_neighbors,
+        store_version,
+        date.today().isoformat(),
+        owner,
+        str(scene.get("scene_id") or ""),
+        str(scene.get("session_id") or ""),
+        neighbors,
+    )
+    return get_read_cache().get_or_compute(key, lambda: get_scene_neighbors(scene, neighbors))
+
+
+READ_FORMATS = ("cards", "legacy")
+LEGACY_DEFAULT_LIMIT = 20
+
+
+def _read_format() -> str:
+    """Default response format of the read tools.
+
+    ``TITAN_MCP_READ_FORMAT`` (or settings ``mcp_read_format``) selects
+    ``legacy`` (default) or ``cards``. An unknown value falls back to
+    ``legacy``; doctor reports the value in effect.
+    """
+
+    raw = os.getenv("TITAN_MCP_READ_FORMAT") or _RUNTIME_CONTEXT.settings.get("mcp_read_format") or "legacy"
+    value = str(raw).strip().lower()
+    return value if value in READ_FORMATS else "legacy"
+
+
+def _read_session(ctx: Optional[Context]) -> ReadSession:
+    """Read state for the calling connection, reset at conversation boundaries."""
+
+    connection = None
+    if ctx is not None:
+        try:
+            connection = ctx.session
+        except Exception:
+            connection = None
+    session = get_read_session(connection)
+    session.touch(read_epoch(epoch_path(_RUNTIME_CONTEXT.trace_dir)))
+    return session
+
+
+def _finish_read(payload: dict, session: ReadSession, *, annotate: bool = True) -> dict:
+    """Count delivered text; new formats also get the budget note once due.
+
+    Legacy-shaped payloads are counted but never changed.
+    """
+
+    session.record_chars(len(json.dumps(payload, ensure_ascii=False, default=str)))
+    footer = session.budget_footer() if annotate else None
+    if footer:
+        payload["note"] = footer
+    return payload
+
+
+def _mark_delivered_memories(session: ReadSession, memories: list) -> None:
+    for memory in memories:
+        if isinstance(memory, dict):
+            session.mark_memory(memory_key(memory, _RUNTIME_CONTEXT.agent_name))
+
+
+def _replay_pattern_applications(query: str):
+    """Record pattern use again when a cached card result is reused."""
+
+    def replay(result: dict) -> None:
+        refs = result.get("pattern_refs") or []
+        if refs:
+            from app.patterns.retrieval import record_pattern_applications
+
+            record_pattern_applications(query, [{"pattern": {"id": ref["id"]}} for ref in refs])
+
+    return replay
+
+
+async def _legacy_query(query, session_id, mode, sources, detail, limit, max_items, max_chars) -> dict:
+    """The pre-cards query_memories, unchanged: compact brief or full records."""
+
     if query or detail == "compact":
         kwargs = {
             "query": query or "",
@@ -242,20 +349,124 @@ async def query_memories(
 
 
 @server.tool()
+async def query_memories(
+    session_id: Optional[str] = None,
+    limit: Optional[int] = None,
+    query: Optional[str] = None,
+    mode: Optional[str] = None,
+    sources: Optional[list[str] | str] = None,
+    detail: Optional[str] = None,
+    max_items: Optional[int] = None,
+    max_chars: Optional[int] = None,
+    force_full: bool = False,
+    ctx: Optional[Context] = None,
+) -> dict:
+    """Search memories; no query lists recent memories.
+
+    detail: "cards" (two-line cards: date, kind, text; id, scene), "compact"
+    (brief + pointer records) or "full" (records); the default is set by
+    TITAN_MCP_READ_FORMAT. Open evidence with get_scene_context. Cards already
+    returned this session come back as pointers unless force_full.
+    """
+    if detail is None:
+        detail = "cards" if _read_format() == "cards" else "compact"
+    limit = LEGACY_DEFAULT_LIMIT if limit is None else limit
+    if detail not in ("cards", "compact", "full"):
+        return _mcp_bad_request(ValueError("detail must be 'cards', 'compact', or 'full'"))
+    for name, value, minimum, maximum in (("limit", limit, 1, 100), ("max_items", max_items, 0, 100), ("max_chars", max_chars, 0, 20000)):
+        if value is not None and not minimum <= value <= maximum:
+            return _mcp_bad_request(ValueError(f"{name} must be between {minimum} and {maximum}"))
+    session = _read_session(ctx)
+    if detail != "cards":
+        payload = await _legacy_query(query, session_id, mode, sources, detail, limit, max_items, max_chars)
+        if detail == "full":
+            _mark_delivered_memories(session, payload.get("memories") or [])
+        return _finish_read(payload, session, annotate=False)
+
+    kwargs = {
+        "query": query or "",
+        "session_id": session_id,
+        "mode": mode,
+        "limit": limit,
+        "include_scenes": False,
+        "detail": "cards",
+    }
+    # The default selection is the legacy brief plus a few passages, so it is
+    # bounded by construction; explicit budgets only trim the rendering.
+    if max_items is not None:
+        kwargs["max_items"] = max_items
+    if max_chars is not None:
+        kwargs["max_chars"] = max_chars
+    if sources is not None:
+        kwargs["sources"] = sources
+    result = await asyncio.to_thread(
+        _cached_read, retrieve_memory_brief, _replay_pattern_applications(query or ""), **kwargs
+    )
+    cards = result.get("cards") or []
+    pattern_brief = result.get("pattern_brief") or ""
+    if max_chars is None:
+        card_chars = UNBOUNDED_CHARS
+    else:
+        # An explicit budget covers patterns and cards together.
+        card_chars = max(0, max_chars - len(pattern_brief) - 2) if pattern_brief else max_chars
+    text, delivered, shown = render_cards(
+        cards,
+        active_agent=_RUNTIME_CONTEXT.agent_name,
+        max_items=len(cards) if max_items is None else max_items,
+        max_chars=card_chars,
+        is_seen=None if force_full else session.memory_seen,
+    )
+    for key in delivered:
+        session.mark_memory(key)
+    parts = [pattern_brief, text or result.get("notice") or ""]
+    payload = {"count": shown, "brief": "\n\n".join(part for part in parts if part)}
+    if result.get("pattern_refs"):
+        payload["pattern_refs"] = result["pattern_refs"]
+    return _finish_read(payload, session)
+
+
+@server.tool()
 async def get_recent_memories(
     session_id: Optional[str] = None,
-    limit: int = 20,
+    limit: Optional[int] = None,
     sources: Optional[list[str] | str] = None,
+    detail: Optional[str] = None,
+    max_chars: Optional[int] = None,
+    force_full: bool = False,
+    ctx: Optional[Context] = None,
 ) -> dict:
-    """Return up to 100 recent public memory records."""
+    """List recent memories, newest first: detail "cards" or "full" records.
+
+    The default is set by TITAN_MCP_READ_FORMAT.
+    """
+    if detail is None:
+        detail = "cards" if _read_format() == "cards" else "full"
+    limit = LEGACY_DEFAULT_LIMIT if limit is None else limit
+    if detail not in ("cards", "full"):
+        return _mcp_bad_request(ValueError("detail must be 'cards' or 'full'"))
     if not 1 <= limit <= 100:
         return _mcp_bad_request(ValueError("limit must be between 1 and 100"))
+    if max_chars is not None and not 0 <= max_chars <= 20000:
+        return _mcp_bad_request(ValueError("max_chars must be between 0 and 20000"))
+    session = _read_session(ctx)
     kwargs = {"limit": limit, "session_id": session_id}
     if sources is not None:
         kwargs["sources"] = sources
-    records = load_recent_memories(**kwargs)
+    records = await asyncio.to_thread(load_recent_memories, **kwargs)
     memories = [_serialize_memory(mem) for mem in records]
-    return {"count": len(memories), "memories": memories}
+    if detail == "full":
+        _mark_delivered_memories(session, memories)
+        return _finish_read({"count": len(memories), "memories": memories}, session, annotate=False)
+    text, delivered, shown = render_cards(
+        [card_from_memory(memory) for memory in memories],
+        active_agent=_RUNTIME_CONTEXT.agent_name,
+        max_items=limit,
+        max_chars=DEFAULT_RECENT_CHARS if max_chars is None else max_chars,
+        is_seen=None if force_full else session.memory_seen,
+    )
+    for key in delivered:
+        session.mark_memory(key)
+    return _finish_read({"count": shown, "brief": text}, session)
 
 
 def _current_titan_home() -> Path:
@@ -501,6 +712,7 @@ async def doctor() -> dict:
         "cross_agent_memory": cross_agent_memory,
         "mcp_tool_count": len(tools),
         "mcp_tools": [tool.name for tool in tools],
+        "mcp_read_format": _read_format(),
         "auto_ingest": {
             "starts_with_mcp_server": True,
             "spool_dir": str(Path(os.getenv("TITAN_SPOOL_DIR", str(TITAN_HOME / "traces"))).expanduser()),
@@ -702,13 +914,111 @@ async def patterns_import_bundle(path: str, overwrite: bool = False, mark_progre
     return import_pattern_bundle(bundle, overwrite=overwrite, import_progress=mark_progress)
 
 
-async def get_scene_context(scene_id: str, source_agent: Optional[str] = None) -> dict:
-    if source_agent is None:
-        return build_scene_context(scene_id)
-    return build_scene_context(scene_id, source_agent=source_agent)
+async def get_scene_context(
+    scene_id: str,
+    source_agent: Optional[str] = None,
+    detail: Optional[str] = None,
+    neighbors: int = 0,
+    max_chars: Optional[int] = None,
+    force_full: bool = False,
+    ctx: Optional[Context] = None,
+) -> dict:
+    """Open a scene: detail "transcript" text or "full" stored record.
+
+    The default is set by TITAN_MCP_READ_FORMAT. neighbors=N adds headers for
+    N adjacent scenes per side; max_chars bounds the transcript (0: no limit).
+    Transcript repeats can return as pointers unless force_full. Full detail
+    always returns the stored record.
+    """
+    read_format = _read_format()
+    if detail is None:
+        detail = "full" if read_format == "legacy" else "transcript"
+    if detail not in ("transcript", "full"):
+        return _mcp_bad_request(ValueError("detail must be 'transcript' or 'full'"))
+    for name, value, maximum in (("neighbors", neighbors, 10), ("max_chars", max_chars, 200000)):
+        if value is not None and not 0 <= value <= maximum:
+            return _mcp_bad_request(ValueError(f"{name} must be between 0 and {maximum}"))
+    session = _read_session(ctx)
+    # The legacy format keeps the old record, uncached and without pointers.
+    legacy = detail == "full" and read_format == "legacy"
+    version = _store_version() if not legacy or neighbors else ()
+    char_budget = DEFAULT_SCENE_CHARS if max_chars is None else max_chars
+    normalized_id = str(scene_id or "").strip()
+    key = (str(source_agent or _RUNTIME_CONTEXT.agent_name), normalized_id)
+    dedup = detail == "transcript" and not force_full and bool(normalized_id)
+    if dedup and session.scene_covered(key, version, detail, char_budget, neighbors):
+        return _finish_read({"scene": already_returned(normalized_id)}, session)
+    # Asking only for more neighbours must not resend a transcript already held.
+    body_held = dedup and bool(neighbors) and session.scene_covered(key, version, detail, char_budget, 0)
+
+    if legacy:
+        if source_agent is None:
+            payload = await asyncio.to_thread(build_scene_context, scene_id)
+        else:
+            payload = await asyncio.to_thread(build_scene_context, scene_id, source_agent=source_agent)
+    elif source_agent is None:
+        payload = await asyncio.to_thread(_cached_read, build_scene_context, None, scene_id, store_version=version)
+    else:
+        payload = await asyncio.to_thread(
+            _cached_read, build_scene_context, None, scene_id, source_agent=source_agent, store_version=version,
+        )
+    scene = payload.get("scene") if isinstance(payload, dict) else None
+    if not isinstance(scene, dict):
+        return _finish_read(payload, session, annotate=False) if legacy else payload
+
+    adjacent = []
+    if neighbors and source_agent in (None, _RUNTIME_CONTEXT.agent_name):
+        adjacent = await asyncio.to_thread(_cached_neighbors, key[0], scene, neighbors, version)
+    headers = "\n".join(neighbor_header(item["scene"], item["offset"]) for item in adjacent)
+
+    if body_held:
+        result = {"scene": already_returned(normalized_id)}
+        truncated = detail != "full"
+    elif detail == "full":
+        result = payload if legacy else dict(payload)
+        truncated = False
+    else:
+        text, truncated = render_scene(scene, char_budget)
+        result = {"scene": text}
+    if headers:
+        result["neighbors"] = headers
+    if not legacy:
+        session.mark_scene(key, version, SceneDelivery(detail, char_budget, truncated, neighbors))
+    return _finish_read(result, session, annotate=not legacy)
 
 
 server.tool()(get_scene_context)
+
+
+def _strip_schema_titles(node: Any) -> Any:
+    """Drop generated ``title`` labels; they repeat each property's own name."""
+
+    if isinstance(node, dict):
+        return {
+            key: _strip_schema_titles(value)
+            for key, value in node.items()
+            if not (key == "title" and isinstance(value, str))
+        }
+    if isinstance(node, list):
+        return [_strip_schema_titles(item) for item in node]
+    return node
+
+
+def _slim_tool_schemas() -> None:
+    """Keep the fixed per-turn schema small. Argument validation is unaffected."""
+
+    # FastMCP keeps tools in private attributes. If a release renames them,
+    # keep the generated schemas rather than failing at startup.
+    tools = getattr(getattr(server, "_tool_manager", None), "_tools", None)
+    if not isinstance(tools, dict):
+        return
+    for tool in list(tools.values()):
+        parameters = getattr(tool, "parameters", None)
+        if isinstance(parameters, dict):
+            try:
+                tool.parameters = _strip_schema_titles(parameters)
+            except (AttributeError, TypeError, ValueError):
+                continue
 
 
 def _apply_tool_profile() -> None:
@@ -728,9 +1038,28 @@ def _apply_tool_profile() -> None:
 
 
 _apply_tool_profile()
+_slim_tool_schemas()
+
+
+def _open_active_stores() -> None:
+    """Open the active agent's stores before serving.
+
+    The first open in a process migrates the schema, which rewrites the
+    database file. Doing it here keeps that write from changing the store
+    version under the first cached read.
+    """
+
+    from app.storage.scenes import get_scene_repository
+
+    for opener in (get_memory_repository, get_scene_repository):
+        try:
+            opener()
+        except Exception:
+            pass
 
 
 def run() -> None:
+    _open_active_stores()
     spool_dir = _RUNTIME_CONTEXT.trace_dir
     ingest_interval = float(os.getenv("TITAN_AUTO_INGEST_INTERVAL_SECONDS", "3"))
     ing_stop = threading.Event()

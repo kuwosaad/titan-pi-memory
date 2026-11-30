@@ -642,6 +642,8 @@ def append_events_batch(events: List[Dict[str, Any]]) -> Dict[str, Any]:
         checkpoint_high_water = max((int(value) for value in checkpoints.values()), default=0)
         next_seq = max(index_high_water, checkpoint_high_water) + 1
         records_to_write: List[Dict[str, Any]] = []
+        # A session with no checkpoint and no admitted event starts a conversation.
+        session_is_new: Dict[str, bool] = {}
 
         for event in events:
             try:
@@ -656,6 +658,11 @@ def append_events_batch(events: List[Dict[str, Any]]) -> Dict[str, Any]:
                     item_results.append({"status": "duplicate", "seq": None, "session_id": session_id, "event_id": event_id})
                     continue
 
+                if session_id not in session_is_new:
+                    prefix = f"{session_id}:"
+                    session_is_new[session_id] = session_id not in checkpoints and not any(
+                        existing.startswith(prefix) for existing in index
+                    )
                 record = _normalize_event_record(event, next_seq)
                 records_to_write.append(record)
                 index[key] = next_seq
@@ -671,6 +678,14 @@ def append_events_batch(events: List[Dict[str, Any]]) -> Dict[str, Any]:
             _append_jsonl_records(EVENT_LEDGER_FILE, records_to_write)
         if records_to_write or index_changed:
             save_event_index(index)
+        if records_to_write:
+            from app.runtime.conversation_epoch import bump_if_boundary, epoch_path
+
+            bump_if_boundary(
+                epoch_path(EVENT_INDEX_FILE.parent),
+                records_to_write,
+                new_sessions=any(session_is_new.values()),
+            )
 
     return {
         "ingested": ingested,

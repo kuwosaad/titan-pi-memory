@@ -67,6 +67,17 @@ class ExtractionPromptTests(unittest.TestCase):
         self.assertNotIn("Kuwo", prompt)
         self.assertNotIn("Karu", prompt)
 
+    def test_identities_share_the_full_static_prompt_prefix(self):
+        first = build_extract_system_prompt(user_display_name="Mira", assistant_display_name="Aster")
+        second = build_extract_system_prompt()
+        prefix = first.split("<identity>", 1)[0]
+
+        self.assertEqual(prefix, second.split("<identity>", 1)[0])
+        self.assertTrue(second.startswith(prefix))
+        self.assertIn("</examples>", prefix)
+        self.assertTrue(first.endswith("</identity>"))
+        self.assertTrue(second.endswith("</identity>"))
+
     def test_prompt_defaults_are_not_personal_to_the_original_author(self):
         prompt = build_extract_system_prompt()
 
