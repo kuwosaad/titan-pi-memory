@@ -44,7 +44,7 @@ titan --help
 titan codex list-tools
 ```
 
-On first run, the wrapper copies the bundled runtime to a versioned stable location and creates its Python virtual environment at:
+On first run, the wrapper copies the bundled runtime and installs its Python dependencies in a versioned virtual environment:
 
 ```text
 ~/.titan/runtime/versions/<version>/.venv
@@ -55,9 +55,18 @@ pointer is retained at `~/.titan/runtime/previous.json` for rollback. The
 bundled Codex marketplace is kept at `~/.titan/codex-marketplace` so MCP does
 not depend on an npm cache.
 
-and installs Titan's Python dependencies there.
+If you used `TITAN_NPM_VENV` with version 0.1.x, use `TITAN_RUNTIME_HOME` to
+choose the parent directory for managed runtimes. To use a Python environment
+you manage, set `PYTHON` to its interpreter and set `TITAN_NPM_NO_VENV=1`.
 
 Codex requires manual hook trust. Titan does not bypass Codex's `/hooks` safety gate.
+
+## Compact memory reads
+
+The MCP server keeps its existing response format by default. For shorter
+memory cards and scene transcripts, set `TITAN_MCP_READ_FORMAT=cards` in the
+server environment and restart it. The MCP `doctor` tool reports the active
+format. `get_scene_context` with `detail="full"` still returns the full record.
 
 ## Storage
 

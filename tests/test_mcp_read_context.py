@@ -207,6 +207,17 @@ class SessionDedupTests(unittest.IsolatedAsyncioTestCase):
             again = await mcp_server.query_memories(query="storage")
         self.assertEqual(again["brief"], "1. [Already returned earlier in this session: s1:scene:e-9]")
 
+    async def test_repeated_cards_keep_owning_agent_for_shared_ids(self):
+        cards = [_card(1, source_agent=source) for source in ("foreign-one", "foreign-two")]
+        with patch.object(mcp_server, "retrieve_memory_brief", return_value=_cards_result(cards)):
+            await mcp_server.query_memories(query="storage")
+            again = await mcp_server.query_memories(query="storage")
+
+        self.assertEqual(again["brief"].splitlines(), [
+            "1. [Already returned earlier in this session: s1:1:0] agent=foreign-one",
+            "2. [Already returned earlier in this session: s1:1:0] agent=foreign-two",
+        ])
+
     async def test_repeated_scene_becomes_pointer_unless_forced(self):
         with patch.object(mcp_server, "build_scene_context", return_value={"scene": _scene(1)}):
             first = await mcp_server.get_scene_context("s1:scene:e-1")
