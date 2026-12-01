@@ -33,7 +33,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def _configure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, agent: str) -> None:
     values = {
-        "HOME": str(tmp_path / "home"),
+        "TITAN_HOME": str(tmp_path / "home"),
+        "TITAN_BASE_DIR": str(tmp_path / "home"),
+        "TITAN_SHARED_HOME": str(tmp_path / "home"),
         "TITAN_CLAUDE_DATA": str(tmp_path / "plugin-data"),
         "CLAUDE_PLUGIN_DATA": str(tmp_path / "plugin-data"),
         "TITAN_AGENT_NAME": agent,
