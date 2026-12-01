@@ -33,7 +33,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def _configure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, agent: str) -> None:
     values = {
-        "HOME": str(tmp_path / "home"),
+        "TITAN_HOME": str(tmp_path / "home"),
+        "TITAN_BASE_DIR": str(tmp_path / "home"),
+        "TITAN_SHARED_HOME": str(tmp_path / "home"),
         "TITAN_CLAUDE_DATA": str(tmp_path / "plugin-data"),
         "CLAUDE_PLUGIN_DATA": str(tmp_path / "plugin-data"),
         "TITAN_AGENT_NAME": agent,
@@ -98,6 +100,39 @@ def test_native_provider_key_change_restarts_idle_daemon(monkeypatch, tmp_path):
         assert ensure_daemon(agent, timeout=20).owner_nonce == second.owner_nonce
     finally:
         _shutdown(second or first)
+
+
+def test_provider_change_keeps_busy_daemon_available_until_it_can_restart(monkeypatch, tmp_path):
+    agent = "claude-busy-key-change"
+    _configure(monkeypatch, tmp_path, agent)
+    first = ensure_daemon(agent, timeout=20)
+    replacement = None
+    headers = {"X-Titan-Claude-Token": first.token}
+    lease = {"lease_id": "first-client"}
+
+    def update_lease(action):
+        httpx.post(
+            f"http://127.0.0.1:{first.port}/lease/{action}", headers=headers, json=lease, timeout=2
+        ).raise_for_status()
+
+    try:
+        update_lease("open")
+        try:
+            monkeypatch.setenv("TITAN_CLAUDE_CONFIG_REVISION", "synthetic-config-revision")
+            assert ensure_daemon(agent, timeout=20) == first
+            atomic_write_state(replace(first, version="old-runtime"))
+            try:
+                with pytest.raises(RuntimeError, match="active"):
+                    ensure_daemon(agent, timeout=20)
+            finally:
+                atomic_write_state(first)
+        finally:
+            update_lease("close")
+        replacement = ensure_daemon(agent, timeout=20)
+        assert replacement.owner_nonce != first.owner_nonce
+        assert ensure_daemon(agent, timeout=20) == replacement
+    finally:
+        _shutdown(replacement or first)
 
 
 def test_lifetime_lease_rejects_second_mutating_daemon(monkeypatch, tmp_path):

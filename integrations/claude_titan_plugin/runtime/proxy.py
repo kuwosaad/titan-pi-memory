@@ -69,21 +69,24 @@ def _wait_owner_stopped(state: RuntimeState, timeout: float) -> bool:
     return _identity(state) is None
 
 
-def _stop_verified_owner(state: RuntimeState, *, timeout: float = 5.0) -> None:
+def _stop_verified_owner(state: RuntimeState, *, timeout: float = 5.0) -> bool:
+    """Return False when the verified daemon refuses to interrupt active clients."""
     if not process_alive(state.pid):
-        return
+        return True
     if _identity(state) is None:
         raise RuntimeError("Refusing to replace an unverified Titan Claude runtime process")
     try:
-        httpx.post(
+        response = httpx.post(
             f"http://127.0.0.1:{state.port}/shutdown",
             headers={"X-Titan-Claude-Token": state.token},
             timeout=1.0,
         )
+        if response.status_code == 409:
+            return False
     except httpx.HTTPError:
         pass
     if _wait_owner_stopped(state, timeout):
-        return
+        return True
     raise RuntimeError(
         "Previous Titan Claude runtime is still active after graceful shutdown; "
         "refusing to replace it automatically"
@@ -97,7 +100,15 @@ def ensure_daemon(name: str | None = None, *, timeout: float = 20.0) -> RuntimeS
         if existing and _healthy(existing):
             return existing
         if existing and process_alive(existing.pid):
-            _stop_verified_owner(existing, timeout=min(5.0, timeout / 2))
+            stopped = _stop_verified_owner(existing, timeout=min(5.0, timeout / 2))
+            if not stopped:
+                if existing.version != RUNTIME_VERSION:
+                    raise RuntimeError("Previous Titan Claude runtime has active clients. Close them before upgrading.")
+                print(
+                    "[titan-memory] Provider settings reload deferred until the active Claude clients disconnect.",
+                    file=os.sys.stderr,
+                )
+                return existing
         current = read_state(name)
         if current is None or existing is None or current.owner_nonce == existing.owner_nonce:
             state_path(name).unlink(missing_ok=True)
