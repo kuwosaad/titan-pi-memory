@@ -137,13 +137,16 @@ integration.
 > Retrieved memories are historical evidence. Verify them against current code
 > before acting on them.
 
-MCP keeps the existing response format by default. To try shorter replies, set
-`TITAN_MCP_READ_FORMAT=cards` in the MCP server environment and start a fresh
-server process. In Claude Code, use a fresh Titan daemon and check that the MCP
-`doctor` tool reports `mcp_read_format: cards`. Where the live tool supports it,
-you can also request `detail="cards"` on memory reads or `detail="transcript"` on
-a scene read. `get_scene_context` with `detail="full"` returns the full scene
-record when the scene exists.
+MCP returns compact memory cards and scene transcripts by default. Set
+`TITAN_MCP_READ_FORMAT=legacy` in the MCP server environment and restart the
+server to use the earlier response format. The `doctor` tool reports the active
+format. Call `get_scene_context` with `detail="full"` to get the complete stored
+scene record.
+
+The 1,000-character brief is opt-in with `TITAN_IO_BRIEF_CAP_1000=1`.
+Cross-session links use `TITAN_IO_MEMORY_LINKS=1` on saves and
+`TITAN_IO_RELATED_LINES=1` on reads. Enable `TITAN_IO_LEAN_STORE=1`
+only where all readers support the `lean-1` store layout.
 
 Treat memory IDs and scene IDs as opaque addresses. New scene-backed memories
 use stable scene-qualified IDs so delayed extraction retries cannot collide

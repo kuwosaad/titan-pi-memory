@@ -507,9 +507,126 @@ def clear_pending_user_message(session_id: str) -> None:
         write_json(PENDING_USER_MESSAGES_FILE, pending)
 
 
+class _LedgerCache:
+    """TITAN_IO_LEDGER_CACHE: incremental parse cache for ``events.jsonl``.
+
+    Guarantee relied on: Titan only ever (a) appends whole ``\n``-terminated
+    records, (b) truncates an incomplete final fragment (tail repair), or
+    (c) replaces the whole file atomically (prune -> new inode).  The cache
+    therefore keeps only complete lines up to the last newline, keyed by the
+    file's (dev, inode); it is discarded when the inode changes, the file
+    shrinks below the cached offset, or the 64 bytes before the offset differ
+    from the fingerprint taken when they were parsed.  Bytes after the last
+    newline are re-parsed on every read exactly as the full reader would.
+    The on-disk format, fsync and lock discipline are unchanged.
+    """
+
+    def __init__(self) -> None:
+        self.reset(None)
+
+    def reset(self, identity) -> None:
+        self.identity = identity
+        self.path: Optional[str] = None
+        self.offset = 0
+        self.fingerprint = b""
+        # (session_id value, line text, parsed seq for recovery, event_id)
+        self.lines: List[Tuple[Any, str]] = []
+        self.keys: List[Tuple[str, str, int]] = []
+        self.by_session: Dict[Any, List[int]] = {}
+        self.recovery_scanned = 0
+        self.recovery_index_identity: Optional[Tuple[int, int, int, int]] = None
+
+    def refresh(self, path: Path) -> List[Dict[str, Any]]:
+        """Update from disk; return parsed records after the last newline."""
+
+        try:
+            handle = path.open("rb")
+        except FileNotFoundError:
+            self.reset(None)
+            return []
+        with handle:
+            st = os.fstat(handle.fileno())
+            identity = (st.st_dev, st.st_ino)
+            stale = (
+                self.path != str(path)
+                or self.identity != identity
+                or st.st_size < self.offset
+            )
+            if not stale and self.offset:
+                start = max(0, self.offset - 64)
+                handle.seek(start)
+                stale = handle.read(self.offset - start) != self.fingerprint
+            if stale:
+                self.reset(identity)
+                self.path = str(path)
+            handle.seek(self.offset)
+            data = handle.read()
+        cut = data.rfind(b"\n") + 1
+        complete, tail = data[:cut], data[cut:]
+        if complete:
+            for raw in complete.decode("utf-8").splitlines():
+                line = raw.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                self._add(record, line)
+            self.offset += cut
+            buffer = (self.fingerprint + complete)[-64:]
+            self.fingerprint = buffer
+        tail_records: List[Dict[str, Any]] = []
+        if tail:
+            for raw in tail.decode("utf-8", errors="strict").splitlines():
+                line = raw.strip()
+                if not line:
+                    continue
+                try:
+                    tail_records.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+        return tail_records
+
+    def _add(self, record: Any, line: str) -> None:
+        position = len(self.lines)
+        session_value = record.get("session_id") if isinstance(record, dict) else None
+        self.lines.append((session_value, line))
+        try:
+            self.by_session.setdefault(session_value, []).append(position)
+        except TypeError:  # unhashable session_id value
+            self.by_session.setdefault(repr(session_value), []).append(position)
+        if isinstance(record, dict):
+            self.keys.append((str(record.get("session_id") or ""), str(record.get("event_id") or ""),
+                              int(record.get("seq") or 0)))
+        else:
+            self.keys.append(("", "", 0))
+
+
+_LEDGER_CACHE = _LedgerCache()
+
+
+def _ledger_cache_enabled() -> bool:
+    from app.runtime.io_flags import io_flag
+
+    return io_flag("LEDGER_CACHE")
+
+
+def _event_index_identity() -> Optional[Tuple[int, int, int, int]]:
+    try:
+        stat = EVENT_INDEX_FILE.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
 def _read_events() -> List[Dict[str, Any]]:
     refresh_trace_paths()
     ensure_dirs()
+    if _ledger_cache_enabled():
+        with _LOCK:
+            tail = _LEDGER_CACHE.refresh(EVENT_LEDGER_FILE)
+            return [json.loads(line) for _session, line in _LEDGER_CACHE.lines] + tail
     if not EVENT_LEDGER_FILE.exists():
         return []
 
@@ -525,7 +642,27 @@ def _read_events() -> List[Dict[str, Any]]:
     return events
 
 
+def _cached_session_events(session_id: str) -> List[Dict[str, Any]]:
+    refresh_trace_paths()
+    ensure_dirs()
+    with _LOCK:
+        tail = _LEDGER_CACHE.refresh(EVENT_LEDGER_FILE)
+        lines = _LEDGER_CACHE.lines
+        positions = _LEDGER_CACHE.by_session.get(session_id, []) if isinstance(session_id, str) else None
+        if positions is None:
+            events = [json.loads(line) for _s, line in lines]
+            return [event for event in events + tail
+                    if isinstance(event, dict) and event.get("session_id") == session_id]
+        events = [json.loads(lines[position][1]) for position in positions]
+    events.extend(event for event in tail if isinstance(event, dict) and event.get("session_id") == session_id)
+    return events
+
+
 def load_events_for_session(session_id: str) -> List[Dict[str, Any]]:
+    if _ledger_cache_enabled():
+        events = _cached_session_events(session_id)
+        events.sort(key=lambda item: int(item.get("seq", 0)))
+        return events
     events = [event for event in _read_events() if event.get("session_id") == session_id]
     events.sort(key=lambda item: int(item.get("seq", 0)))
     return events
@@ -618,15 +755,31 @@ def append_events_batch(events: List[Dict[str, Any]]) -> Dict[str, Any]:
     sessions_touched: Set[str] = set()
 
     with _LOCK:
+        cache_enabled = _ledger_cache_enabled()
+        index_identity = _event_index_identity() if cache_enabled else None
         index = load_event_index()
         index_changed = False
         # The ledger is fsynced before the permanent dedupe index. If a process
         # dies in that narrow window, recover only missing entries from retained
         # payloads. Never rebuild or delete existing registry entries.
-        for admitted in _read_events():
-            admitted_session = str(admitted.get("session_id") or "")
-            admitted_event = str(admitted.get("event_id") or "")
-            admitted_seq = int(admitted.get("seq") or 0)
+        if cache_enabled:
+            # Same recovery, but only over ledger rows not yet verified against
+            # this version of the permanent index.
+            tail = _LEDGER_CACHE.refresh(EVENT_LEDGER_FILE)
+            keys = _LEDGER_CACHE.keys
+            unchanged = index_identity is not None and index_identity == _LEDGER_CACHE.recovery_index_identity
+            start = _LEDGER_CACHE.recovery_scanned if unchanged else 0
+            recovered_keys = keys[start:] + [
+                (str(t.get("session_id") or ""), str(t.get("event_id") or ""), int(t.get("seq") or 0))
+                for t in tail if isinstance(t, dict)
+            ]
+        else:
+            recovered_keys = [
+                (str(admitted.get("session_id") or ""), str(admitted.get("event_id") or ""),
+                 int(admitted.get("seq") or 0))
+                for admitted in _read_events()
+            ]
+        for admitted_session, admitted_event, admitted_seq in recovered_keys:
             if not admitted_session or not admitted_event or admitted_seq <= 0:
                 continue
             admitted_key = _canonical_event_key(admitted_session, admitted_event)
@@ -678,6 +831,11 @@ def append_events_batch(events: List[Dict[str, Any]]) -> Dict[str, Any]:
             _append_jsonl_records(EVENT_LEDGER_FILE, records_to_write)
         if records_to_write or index_changed:
             save_event_index(index)
+            if cache_enabled:
+                index_identity = _event_index_identity()
+        if cache_enabled:
+            _LEDGER_CACHE.recovery_scanned = len(keys)
+            _LEDGER_CACHE.recovery_index_identity = index_identity
         if records_to_write:
             from app.runtime.conversation_epoch import bump_if_boundary, epoch_path
 
@@ -724,6 +882,12 @@ def get_next_trace_turn(session_id: str) -> int:
 
 def load_unprocessed_events(session_id: str, limit: Optional[int] = None) -> List[Dict[str, Any]]:
     checkpoint = get_session_checkpoint(session_id)
+    if _ledger_cache_enabled():
+        events = [event for event in _cached_session_events(session_id) if int(event.get("seq", 0)) > checkpoint]
+        events.sort(key=lambda item: int(item.get("seq", 0)))
+        if limit is not None:
+            return events[:limit]
+        return events
     events = [event for event in _read_events() if event.get("session_id") == session_id and int(event.get("seq", 0)) > checkpoint]
     events.sort(key=lambda item: int(item.get("seq", 0)))
     if limit is not None:

@@ -176,6 +176,10 @@ class RuntimeContext:
             raw_settings = _load_yaml_mapping(settings_path)
         else:
             raw_settings = _load_yaml_mapping(bundled_settings_path)
+            from app.runtime.io_flags import io_flag
+
+            if io_flag("BRIEF_CAP_1000", merged):
+                raw_settings["notes_max_chars"] = 1000
             if local_settings_path != bundled_settings_path and local_settings_path.exists():
                 raw_settings = _deep_merge(raw_settings, _load_yaml_mapping(local_settings_path))
                 settings_path = local_settings_path
@@ -273,6 +277,11 @@ def get_runtime_context(**kwargs: object) -> RuntimeContext:
 
     if kwargs:
         return RuntimeContext.from_environment(**kwargs)  # type: ignore[arg-type]
+    from app.runtime.io_flags import PINNED_CONTEXT
+
+    pinned = PINNED_CONTEXT.get()
+    if pinned is not None:
+        return pinned  # type: ignore[return-value]
     signature = tuple(sorted((key, value) for key, value in os.environ.items() if key.startswith("TITAN_")))
     key = (str(_default_root()), signature)
     context = _CACHE.get(key)

@@ -162,6 +162,27 @@ class IngestIdempotencyTests(unittest.TestCase):
                 lines = ledger.read_text(encoding="utf-8").strip().splitlines()
                 self.assertEqual(len(lines), 1)
 
+    def test_ledger_recovery_retries_a_failed_index_write(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ledger = root / "events.jsonl"
+            index = root / "event_index.json"
+            admitted = {"session_id": "s1", "event_id": "pending", "seq": 2, "event_type": "user_message"}
+            ledger.write_text(json.dumps(admitted) + "\n", encoding="utf-8")
+            index.write_text(json.dumps({"s1:pruned": 1}), encoding="utf-8")
+            with (
+                patch.object(traces, "EVENT_LEDGER_FILE", ledger),
+                patch.object(traces, "EVENT_INDEX_FILE", index),
+                patch.object(traces, "CHECKPOINT_FILE", root / "checkpoints.json"),
+                patch.dict(traces.os.environ, {"TITAN_IO_LEDGER_CACHE": "1"}),
+            ):
+                with patch.object(traces, "save_event_index", side_effect=OSError("interrupted")):
+                    with self.assertRaisesRegex(OSError, "interrupted"):
+                        traces.append_event(admitted)
+                self.assertEqual(traces.append_event(admitted), ("duplicate", None))
+            self.assertEqual(json.loads(index.read_text(encoding="utf-8")), {"s1:pruned": 1, "s1:pending": 2})
+            self.assertEqual(len(ledger.read_text(encoding="utf-8").splitlines()), 1)
+
     def test_duplicate_survives_committed_payload_pruning(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_path = Path(tmp_dir)

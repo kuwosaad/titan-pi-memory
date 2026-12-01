@@ -184,6 +184,11 @@ def session_path(session_id: str) -> Path:
 
 
 def ensure_dirs() -> None:
+    from app.runtime.io_flags import DIRS_READY
+
+    ready = DIRS_READY.get()
+    if ready is not None and ready[0]:
+        return
     refresh_runtime_paths()
     # ``traces`` imports these paths by value for backwards-compatible patch
     # points; refresh them after the session context has been refreshed.
@@ -204,6 +209,8 @@ def ensure_dirs() -> None:
         LEGACY_TRACES_DIR.mkdir(parents=True, exist_ok=True)
         _migrate_legacy_trace_files()
     GRAPHS_DIR.mkdir(parents=True, exist_ok=True)
+    if ready is not None:
+        ready[0] = True
 
 
 def _migrate_legacy_trace_files() -> None:

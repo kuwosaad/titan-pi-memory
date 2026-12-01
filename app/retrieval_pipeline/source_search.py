@@ -11,6 +11,7 @@ import re
 from collections import deque
 from itertools import groupby
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from app.storage.scenes import SceneRepository
@@ -230,6 +231,9 @@ def search_source_passages(
     end = _capture_timestamp(date_to, end_of_day=True)
     if (date_from and start is None) or (date_to and end is None):
         return []
+    indexed = _indexed_candidates(repository, terms, source, session_id, start, end)
+    if indexed is not None:
+        return _diverse_candidates(indexed)[:min(int(limit), MAX_CANDIDATES)]
     candidates: list[dict[str, Any]] = []
     for scene in _iter_scenes(repository, session_id, min(int(scan_limit), 1000)):
         scene_id = str(scene.get("scene_id") or "")
@@ -253,3 +257,81 @@ def search_source_passages(
                 if len(candidates) > MAX_CANDIDATES:
                     candidates = _diverse_candidates(candidates)
     return _diverse_candidates(candidates)[:min(int(limit), MAX_CANDIDATES)]
+
+
+def _fts_query(terms: set[str]) -> str:
+    """OR of every query term; a short compound ("h&m") becomes the phrase of
+    its parts, which the tokenizer also produces for "H&M" and "H & M"."""
+    phrases = set()
+    for term in terms:
+        parts = re.findall(r"\w+", term)
+        if parts:
+            phrases.add(" ".join(parts))
+    return " OR ".join(f'"{phrase}"' for phrase in sorted(phrases))
+
+
+def _indexed_candidates(repository, terms, source, session_id, start, end):
+    """Passage candidates from the save-time turn index (scene_turns_fts).
+
+    Returns None when the store has no index (older stores, or SQLite without
+    contentless_delete), so the caller falls back to the full scene scan. Every
+    turn containing any query term is scored by the unchanged ``_passage``;
+    turn text is read from the stored scene, not from the index.
+    """
+    import sqlite3
+    from app.runtime.io_flags import io_flag
+    from app.save_pipeline.save_features import passage_index_ready
+
+    db_path = getattr(repository, "db_path", None)
+    if not db_path or not io_flag("PASSAGE_INDEX"):
+        return None
+    try:
+        conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+    except sqlite3.Error:
+        return None
+    try:
+        conn.execute("BEGIN")
+        if not passage_index_ready(conn):
+            return None
+        query = _fts_query(terms)
+        if not query:
+            return []
+        sql = ("SELECT t.scene_id, t.session_id, t.event_id, t.role, t.ts FROM scene_turns_fts f "
+               "JOIN scene_turns t ON t.rowid = f.rowid WHERE scene_turns_fts MATCH ?")
+        params: list[Any] = [query]
+        if session_id:
+            sql += " AND t.session_id = ?"
+            params.append(session_id)
+        sql += " ORDER BY bm25(scene_turns_fts)"
+        hits = conn.execute(sql, params).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        conn.close()
+    if start or end:
+        kept = []
+        for hit in hits:
+            timestamp = _capture_timestamp(hit[4])
+            if timestamp is None or (start and timestamp < start) or (end and timestamp > end):
+                continue
+            kept.append(hit)
+        hits = kept
+    scene_ids = list(dict.fromkeys(hit[0] for hit in hits))
+    contents: dict[str, dict[str, str]] = {}
+    for offset in range(0, len(scene_ids), MAX_SCAN_SCENES):
+        for scene in repository.get_scenes(scene_ids[offset:offset + MAX_SCAN_SCENES]):
+            contents[str(scene.get("scene_id") or "")] = {
+                str(message.get("event_id") or ""): str(message.get("content") or "")
+                for message in canonical_scene_messages(scene)}
+    candidates = []
+    for scene_id, session, event_id, role, ts in hits:
+        content = contents.get(scene_id, {}).get(event_id)
+        if content is None:
+            continue
+        passage = _passage(content, terms)
+        if passage:
+            text, score = passage
+            candidates.append({"result_kind": "source_passage", "text": text, "scene_id": scene_id,
+                               "session_id": session, "source_agent": source, "source_event_ids": [event_id],
+                               "ts": ts, "role": role, "score": score})
+    return candidates
