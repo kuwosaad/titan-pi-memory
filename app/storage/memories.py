@@ -17,6 +17,7 @@ from . import sessions as _sessions
 from .sqlite import sqlite_connection
 from app.runtime.read_cache import bump_store_version
 from .sqlite_schema import ensure_memory_readable_views, ensure_memory_store_metadata, ensure_pattern_tables
+from .lean_layout import SceneTextLookup, hydrate_memory_row, lean_memory_row, lean_store_enabled, mark_lean_layout
 
 
 LOGGER = logging.getLogger(__name__)
@@ -429,11 +430,26 @@ class SqliteMemoryRepository:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._read_only = not initialize
         self._lock = threading.RLock()
+        self._scene_texts = SceneTextLookup()
+        self._has_lean_column = False
         if initialize:
             self._init_schema()
 
     def _connect(self) -> ContextManager[sqlite3.Connection]:
         return sqlite_connection(self.db_path, read_only=self._read_only)
+
+    def _hydrate_row(self, row, conn=None):
+        """Restore lean provenance (TITAN_IO_LEAN_STORE layout) for one row."""
+
+        if "lean_flags" not in row.keys() or not row["lean_flags"]:
+            return row
+        if conn is not None:
+            return hydrate_memory_row(row, conn, self.db_path, self._scene_texts)
+        with sqlite_connection(self.db_path, read_only=True) as read_conn:
+            return hydrate_memory_row(row, read_conn, self.db_path, self._scene_texts)
+
+    def _hydrate_rows(self, rows, conn):
+        return [self._hydrate_row(row, conn) for row in rows]
 
     def _init_schema(self) -> None:
         ddl = """
@@ -521,7 +537,13 @@ class SqliteMemoryRepository:
             if "incoming_weights" not in existing_columns:
                 conn.execute("ALTER TABLE memories ADD COLUMN incoming_weights BLOB")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_memories_scene_id ON memories(scene_id)")
+            if lean_store_enabled() and "lean_flags" not in existing_columns:
+                conn.execute("ALTER TABLE memories ADD COLUMN lean_flags INTEGER NOT NULL DEFAULT 0")
+                existing_columns.add("lean_flags")
+            self._has_lean_column = "lean_flags" in existing_columns
             ensure_memory_store_metadata(conn)
+            if self._has_lean_column:
+                mark_lean_layout(conn)
             ensure_pattern_tables(conn)
             fts_count = conn.execute("SELECT COUNT(*) AS c FROM memories_fts").fetchone()["c"]
             mem_count = conn.execute("SELECT COUNT(*) AS c FROM memories").fetchone()["c"]
@@ -577,6 +599,7 @@ class SqliteMemoryRepository:
         }
 
     def _row_to_memory(self, row: sqlite3.Row, decode_embedding: bool, include_blob: bool = False) -> Dict[str, Any]:
+        row = self._hydrate_row(row)
         memory: Dict[str, Any] = {
             "id": row["id"],
             "text": row["text"],
@@ -696,6 +719,11 @@ class SqliteMemoryRepository:
             :embedding_blob, :embedding_dim, :embedding_dtype
         )
         """
+        if self._has_lean_column:
+            sql = sql.replace("embedding_blob, embedding_dim, embedding_dtype\n        )",
+                              "embedding_blob, embedding_dim, embedding_dtype, lean_flags\n        )", 1)
+            sql = sql.replace(":embedding_blob, :embedding_dim, :embedding_dtype\n        )",
+                              ":embedding_blob, :embedding_dim, :embedding_dtype, :lean_flags\n        )", 1)
         rows = [self._record_to_row(record) for record in records]
         normalized_records = [_normalize_memory(record) for record in records]
         with self._lock, self._connect() as conn:
@@ -712,7 +740,7 @@ class SqliteMemoryRepository:
                     else []
                 )
                 existing = {
-                    row["id"]: self._row_to_memory(row, decode_embedding=True)
+                    row["id"]: self._row_to_memory(self._hydrate_row(row, conn), decode_embedding=True)
                     for row in existing_rows
                 }
                 pending: Dict[str, Dict[str, Any]] = {}
@@ -744,7 +772,8 @@ class SqliteMemoryRepository:
                         (session_id, scene_id),
                     ).fetchall()
                     for candidate in candidate_rows:
-                        key = _exact_evidence_key(self._row_to_memory(candidate, decode_embedding=False))
+                        key = _exact_evidence_key(self._row_to_memory(self._hydrate_row(candidate, conn),
+                                                                      decode_embedding=False))
                         if key is not None:
                             evidence_ids.setdefault(key, candidate["id"])
 
@@ -760,17 +789,32 @@ class SqliteMemoryRepository:
                     canonical_ids[memory_id] = memory_id
                     inserted_rows.append(self._record_to_row(record))
                 if inserted_rows:
+                    if self._has_lean_column:
+                        lean = lean_store_enabled()
+                        inserted_rows = [
+                            lean_memory_row(row, conn, self.db_path, self._scene_texts) if lean
+                            else {**row, "lean_flags": 0}
+                            for row in inserted_rows
+                        ]
                     conn.executemany(
                         sql,
                         inserted_rows,
                     )
+                    from app.runtime.io_flags import io_flag
+
+                    if io_flag("MEMORY_LINKS"):
+                        from app.save_pipeline.save_features import write_links
+
+                        scene_memory_ids = [row["id"] for row in inserted_rows if row["scene_id"]]
+                        if scene_memory_ids:
+                            write_links(conn, scene_memory_ids)
                 persisted_ids = list(dict.fromkeys(canonical_ids.values()))
                 placeholders = ",".join("?" for _ in persisted_ids)
                 persisted_rows = conn.execute(
                     f"SELECT * FROM memories WHERE id IN ({placeholders})", persisted_ids,
                 ).fetchall()
                 persisted = {
-                    row["id"]: self._row_to_memory(row, decode_embedding=True)
+                    row["id"]: self._row_to_memory(self._hydrate_row(row, conn), decode_embedding=True)
                     for row in persisted_rows
                 }
                 accepted = [persisted[canonical_ids[row["id"]]] for row in rows]

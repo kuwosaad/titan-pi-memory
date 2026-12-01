@@ -14,6 +14,7 @@ from . import sessions as _sessions
 from .sqlite import sqlite_connection
 from app.runtime.read_cache import bump_store_version
 from .sqlite_schema import ensure_memory_store_metadata, ensure_scene_readable_views
+from .lean_layout import hydrate_scene_columns, lean_scene_row, lean_store_enabled, mark_lean_layout
 
 
 LOGGER = logging.getLogger(__name__)
@@ -594,11 +595,25 @@ class SqliteSceneRepository:
             if "missing_source_event_ids_json" not in existing_columns:
                 conn.execute("ALTER TABLE scenes ADD COLUMN missing_source_event_ids_json TEXT NOT NULL DEFAULT '[]'")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_scenes_session_seq ON scenes(session_id, scene_seq)")
+            if lean_store_enabled() and "lean_flags" not in existing_columns:
+                conn.execute("ALTER TABLE scenes ADD COLUMN lean_flags INTEGER NOT NULL DEFAULT 0")
+                existing_columns.add("lean_flags")
+            self._has_lean_column = "lean_flags" in existing_columns
             ensure_memory_store_metadata(conn)
+            if self._has_lean_column:
+                mark_lean_layout(conn)
             ensure_scene_readable_views(conn)
             conn.commit()
 
+    _has_lean_column = False
+
     def _scene_to_row(self, scene: Dict[str, Any]) -> Dict[str, Any]:
+        row = self._full_scene_row(scene)
+        if self._has_lean_column:
+            return lean_scene_row(row) if lean_store_enabled() else {**row, "lean_flags": 0}
+        return row
+
+    def _full_scene_row(self, scene: Dict[str, Any]) -> Dict[str, Any]:
         normalized = _normalize_scene(scene)
         return {
             "scene_id": normalized["scene_id"],
@@ -623,6 +638,9 @@ class SqliteSceneRepository:
         }
 
     def _row_to_scene(self, row: sqlite3.Row) -> Dict[str, Any]:
+        if "lean_flags" in row.keys() and row["lean_flags"]:
+            full = hydrate_scene_columns(row)
+            row = {**{key: row[key] for key in row.keys()}, **full, "lean_flags": 0}
         return _normalize_scene(
             {
                 "scene_id": row["scene_id"],
@@ -657,13 +675,13 @@ class SqliteSceneRepository:
             scene_id, session_id, turn, kind, scene_seq, start_event_seq, end_event_seq,
             anchor_event_id, ts, source_event_ids_json, raw_events_json, evidence_version, evidence_status,
             missing_source_event_ids_json, messages_json, tool_calls_json, extraction_user_text,
-            extraction_assistant_text, used_context_fallback
+            extraction_assistant_text, used_context_fallback{lean_col}
         )
         VALUES (
             :scene_id, :session_id, :turn, :kind, :scene_seq, :start_event_seq, :end_event_seq,
             :anchor_event_id, :ts, :source_event_ids_json, :raw_events_json, :evidence_version, :evidence_status,
             :missing_source_event_ids_json, :messages_json, :tool_calls_json, :extraction_user_text,
-            :extraction_assistant_text, :used_context_fallback
+            :extraction_assistant_text, :used_context_fallback{lean_val}
         )
         ON CONFLICT(scene_id) DO UPDATE SET
             session_id=excluded.session_id,
@@ -683,8 +701,12 @@ class SqliteSceneRepository:
             tool_calls_json=excluded.tool_calls_json,
             extraction_user_text=excluded.extraction_user_text,
             extraction_assistant_text=excluded.extraction_assistant_text,
-            used_context_fallback=excluded.used_context_fallback
+            used_context_fallback=excluded.used_context_fallback{lean_set}
         """
+        lean = self._has_lean_column
+        sql = (sql.replace("{lean_col}", ", lean_flags" if lean else "")
+                  .replace("{lean_val}", ", :lean_flags" if lean else "")
+                  .replace("{lean_set}", ",\n            lean_flags=excluded.lean_flags" if lean else ""))
         normalized_scenes: List[Dict[str, Any]] = []
         for scene in scenes:
             normalized = _normalize_scene(scene)
@@ -741,7 +763,28 @@ class SqliteSceneRepository:
                     LOGGER.warning("Rejecting non-fuller Scene collision for scene_id=%s", scene_id)
                     raise ValueError(f"scene collision is not a fuller evidence upgrade: {scene_id}")
 
-                conn.executemany(sql, [self._scene_to_row(pending[scene_id]) for scene_id in pending_order])
+                from app.runtime.io_flags import io_flag
+                from app.save_pipeline.save_features import (
+                    index_scene_turns,
+                    mark_passage_index_ready,
+                    passage_index_ready,
+                    passage_index_supported,
+                    reset_passage_index,
+                )
+
+                changed = [pending[scene_id] for scene_id in pending_order]
+                maintain_index = (changed and io_flag("PASSAGE_INDEX") and passage_index_supported()
+                                  and conn.execute("SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()[0])
+                index_was_ready = maintain_index and passage_index_ready(conn)
+                conn.executemany(sql, [self._scene_to_row(scene) for scene in changed])
+                if maintain_index:
+                    if index_was_ready:
+                        index_scene_turns(conn, changed)
+                    else:
+                        reset_passage_index(conn)
+                        stored = conn.execute("SELECT * FROM scenes")
+                        index_scene_turns(conn, (self._row_to_scene(row) for row in stored))
+                    mark_passage_index_ready(conn)
                 conn.commit()
             except Exception:
                 conn.rollback()

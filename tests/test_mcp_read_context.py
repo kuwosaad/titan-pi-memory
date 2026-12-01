@@ -107,6 +107,19 @@ class CompactCardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(small["brief"].splitlines()), 2)
         self.assertEqual(none, {"count": 0, "brief": ""})
 
+    async def test_related_scene_lines_fit_the_card_rendering_budget(self):
+        cards = [_card(1, "long " * 100), _card(2)]
+        related = "   related to 2: s2:scene:linked (2026-07-14)"
+        result = {**_cards_result(cards), "related_lines": [{"card": 2, "text": related}]}
+        with patch.object(mcp_server, "retrieve_memory_brief", return_value=result):
+            full = await mcp_server.query_memories(query="storage", force_full=True)
+            small = await mcp_server.query_memories(query="storage", max_chars=200, force_full=True)
+        self.assertIn(related, full["brief"])
+        self.assertEqual(small["count"], 1)
+        self.assertIn("1. ", small["brief"])
+        self.assertNotIn("related to", small["brief"])
+        self.assertLessEqual(len(small["brief"]), 200)
+
     async def test_memories_are_whole_passages_clipped_and_foreign_sources_named(self):
         fact = "f" * 600
         passage = {"source_agent": AGENT, "scene_id": "s1:scene:e-9", "result_kind": "source_passage",
@@ -630,8 +643,8 @@ class LegacyFormatTests(unittest.IsolatedAsyncioTestCase):
             with patch.dict(os.environ, {"TITAN_MCP_READ_FORMAT": "unknown"}):
                 fallback = await mcp_server.doctor()
         self.assertEqual(legacy["mcp_read_format"], "legacy")
-        self.assertEqual(default["mcp_read_format"], "legacy")
-        self.assertEqual(fallback["mcp_read_format"], "legacy")
+        self.assertEqual(default["mcp_read_format"], "cards")
+        self.assertEqual(fallback["mcp_read_format"], "cards")
 
 
 @pytest.mark.parametrize("backend,force_full", [("sqlite", False), ("json", True)])

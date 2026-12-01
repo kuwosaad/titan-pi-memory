@@ -164,16 +164,17 @@ step2:
 
 # Memory Notes Settings
 notes_max_items: 6
+# TITAN_IO_BRIEF_CAP_1000=1 raises the bundled cap. Local overrides still apply.
 notes_max_chars: 700
 
 # MCP Read Format
 # Default response format of query_memories, get_recent_memories and
 # get_scene_context when a call passes no `detail`:
 #   legacy - exactly the pre-cards responses (compact brief, full records,
-#            full scene record, limit 20), the default
-#   cards  - compact two-line cards and scene transcripts
+#            full scene record, limit 20)
+#   cards  - compact two-line cards and scene transcripts, the default
 # Environment override: TITAN_MCP_READ_FORMAT.
-mcp_read_format: legacy
+mcp_read_format: cards
 
 # MCP Read Session Settings
 # Per MCP connection, the read tools track what they already returned in the

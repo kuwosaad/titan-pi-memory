@@ -240,13 +240,12 @@ def _read_format() -> str:
     """Default response format of the read tools.
 
     ``TITAN_MCP_READ_FORMAT`` (or settings ``mcp_read_format``) selects
-    ``legacy`` (default) or ``cards``. An unknown value falls back to
-    ``legacy``; doctor reports the value in effect.
+    ``cards`` (default) or ``legacy``. Doctor reports the value in effect.
     """
 
-    raw = os.getenv("TITAN_MCP_READ_FORMAT") or _RUNTIME_CONTEXT.settings.get("mcp_read_format") or "legacy"
+    raw = os.getenv("TITAN_MCP_READ_FORMAT") or _RUNTIME_CONTEXT.settings.get("mcp_read_format") or "cards"
     value = str(raw).strip().lower()
-    return value if value in READ_FORMATS else "legacy"
+    return value if value in READ_FORMATS else "cards"
 
 
 def _read_session(ctx: Optional[Context]) -> ReadSession:
@@ -366,7 +365,8 @@ async def query_memories(
     detail: "cards" (two-line cards: date, kind, text; id, scene), "compact"
     (brief + pointer records) or "full" (records); the default is set by
     TITAN_MCP_READ_FORMAT. Open evidence with get_scene_context. Cards already
-    returned this session come back as pointers unless force_full.
+    returned this session come back as pointers unless force_full. A
+    "related to N:" line lists source scenes linked to card N.
     """
     if detail is None:
         detail = "cards" if _read_format() == "cards" else "compact"
@@ -420,7 +420,12 @@ async def query_memories(
     for key in delivered:
         session.mark_memory(key)
     parts = [pattern_brief, text or result.get("notice") or ""]
-    payload = {"count": shown, "brief": "\n\n".join(part for part in parts if part)}
+    brief = "\n\n".join(part for part in parts if part)
+    if shown == len(cards):
+        related = "\n".join(line["text"] for line in result.get("related_lines") or [])
+        if related and (max_chars is None or len(brief) + 2 + len(related) <= max_chars):
+            brief = "\n\n".join(part for part in (brief, related) if part)
+    payload = {"count": shown, "brief": brief}
     if pattern_refs:
         payload["pattern_refs"] = pattern_refs
     return _finish_read(payload, session)

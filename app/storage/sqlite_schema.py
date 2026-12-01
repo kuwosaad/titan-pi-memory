@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 
 
@@ -55,11 +56,7 @@ def ensure_memory_readable_views(conn: sqlite3.Connection) -> None:
     )
 
 
-def ensure_pattern_tables(conn: sqlite3.Connection) -> None:
-    """Create durable pattern, evidence, application, and mining ledger tables."""
-
-    conn.executescript(
-        """
+_PATTERN_DDL = """
         CREATE TABLE IF NOT EXISTS patterns (
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
@@ -149,7 +146,30 @@ def ensure_pattern_tables(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_pattern_memory_processing_run ON pattern_memory_processing(run_id);
         CREATE INDEX IF NOT EXISTS idx_pattern_memory_processing_processor ON pattern_memory_processing(processor_version, processor_config_hash, processed_at DESC);
         """
-    )
+
+
+def ensure_pattern_tables(conn: sqlite3.Connection) -> None:
+    """Create durable pattern, evidence, application, and mining ledger tables."""
+
+    script = _PATTERN_DDL
+    from .lean_layout import lean_store_enabled
+
+    if lean_store_enabled():
+        # Lean layout: an index on an empty pattern table costs a page per
+        # store and serves no query; create it once the table has rows.
+        statements = [part.strip() for part in script.split(";") if part.strip()]
+        tables = [stmt for stmt in statements if not stmt.startswith("CREATE INDEX")]
+        conn.executescript(";\n".join(tables) + ";")
+        for stmt in statements:
+            if stmt.startswith("CREATE INDEX"):
+                table = re.search(r"\bON\s+(\w+)\s*\(", stmt).group(1)
+                if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None:
+                    conn.execute(stmt)
+                else:
+                    name = re.search(r"EXISTS\s+(\w+)", stmt).group(1)
+                    conn.execute(f"DROP INDEX IF EXISTS {name}")
+    else:
+        conn.executescript(script)
     application_columns = {
         row["name"] if isinstance(row, sqlite3.Row) else row[1]
         for row in conn.execute("PRAGMA table_info(pattern_applications)").fetchall()
@@ -160,9 +180,20 @@ def ensure_pattern_tables(conn: sqlite3.Connection) -> None:
 
 
 def ensure_scene_readable_views(conn: sqlite3.Connection) -> None:
+    columns = {
+        row["name"] if isinstance(row, sqlite3.Row) else row[1]
+        for row in conn.execute("PRAGMA table_info(scenes)").fetchall()
+    }
+    if "lean_flags" in columns:
+        # Lean layout: derive the texts exactly as the read path does.
+        from .lean_layout import ASSISTANT_TEXT_SQL, USER_TEXT_SQL
+
+        user_sql, assistant_sql = USER_TEXT_SQL, ASSISTANT_TEXT_SQL
+    else:
+        user_sql, assistant_sql = "extraction_user_text", "extraction_assistant_text"
     conn.execute("DROP VIEW IF EXISTS readable_scenes")
     conn.execute(
-        """
+        f"""
         CREATE VIEW readable_scenes AS
         SELECT
             scene_id,
@@ -176,8 +207,8 @@ def ensure_scene_readable_views(conn: sqlite3.Connection) -> None:
             evidence_version,
             evidence_status,
             missing_source_event_ids_json,
-            substr(extraction_user_text, 1, 500) AS user_text,
-            substr(extraction_assistant_text, 1, 500) AS assistant_text,
+            substr({user_sql}, 1, 500) AS user_text,
+            substr({assistant_sql}, 1, 500) AS assistant_text,
             tool_calls_json,
             length(tool_calls_json) AS tool_call_bytes,
             length(raw_events_json) AS raw_event_bytes,
@@ -187,7 +218,7 @@ def ensure_scene_readable_views(conn: sqlite3.Connection) -> None:
     )
     conn.execute("DROP VIEW IF EXISTS conversation_timeline")
     conn.execute(
-        """
+        f"""
         CREATE VIEW conversation_timeline AS
         SELECT
             session_id AS conversation_id,
@@ -198,13 +229,13 @@ def ensure_scene_readable_views(conn: sqlite3.Connection) -> None:
             evidence_version,
             evidence_status,
             CASE
-                WHEN extraction_user_text != '' AND extraction_assistant_text != '' THEN 'message_exchange'
-                WHEN extraction_user_text != '' THEN 'user_text'
-                WHEN extraction_assistant_text != '' THEN 'assistant_text'
+                WHEN {user_sql} != '' AND {assistant_sql} != '' THEN 'message_exchange'
+                WHEN {user_sql} != '' THEN 'user_text'
+                WHEN {assistant_sql} != '' THEN 'assistant_text'
                 ELSE 'raw_event'
             END AS content_kind,
             length(tool_calls_json) AS tool_call_bytes,
-            substr(trim(extraction_user_text || ' ' || extraction_assistant_text), 1, 700) AS text_preview
+            substr(trim({user_sql} || ' ' || {assistant_sql}), 1, 700) AS text_preview
         FROM scenes
         ORDER BY session_id, scene_seq IS NULL, scene_seq ASC, ts ASC
         """

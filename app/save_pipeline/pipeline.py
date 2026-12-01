@@ -81,6 +81,7 @@ from app.storage.traces import (
     set_pending_user_message,
     clear_pending_user_message,
 )
+from app.runtime.io_flags import io_flag, io_pass_scope
 import logging
 
 
@@ -1801,8 +1802,10 @@ def _source_event_ids_for_memory(
                 resolved.append(event_id)
         # An explicit but invalid reference is not equivalent to an omitted
         # reference. Preserve the lack of support instead of silently attaching
-        # the claim to the latest message pair.
-        if normalized_refs:
+        # the claim to the latest message pair. When the projection showed no
+        # labels at all (a plain one-user/one-assistant exchange, empty ref_map),
+        # no emitted ref can be valid, so it is treated as omitted.
+        if normalized_refs and ref_map:
             return resolved
     return [event_id for event_id in _scene_default_memory_event_ids(scene) if event_id in known_ids]
 
@@ -2281,15 +2284,18 @@ def _resolve_spool_dir(spool_dir: Optional[str]) -> str:
 
 
 def process_session_events(session_id: str, limit: int = 200) -> Dict[str, Any]:
-    return _process_session_events_impl(session_id=session_id, limit=limit)
+    with io_pass_scope():
+        return _process_session_events_impl(session_id=session_id, limit=limit)
 
 
 def ingest_trace_event(event: TraceEvent, process_new: bool = True) -> Dict[str, Any]:
-    return _ingest_trace_event_impl(event=event, process_new=process_new)
+    with io_pass_scope():
+        return _ingest_trace_event_impl(event=event, process_new=process_new)
 
 
 def ingest_spool_session(session_id: str, spool_dir: str = ".opencode/titan/traces") -> Dict[str, Any]:
-    return _ingest_spool_session_impl(session_id=session_id, spool_dir=_resolve_spool_dir(spool_dir))
+    with io_pass_scope():
+        return _ingest_spool_session_impl(session_id=session_id, spool_dir=_resolve_spool_dir(spool_dir))
 
 
 def get_pipeline_debug_status(session_id: Optional[str] = None) -> Dict[str, Any]:
@@ -2703,7 +2709,15 @@ def retrieve_memory_brief(
             card_from_memory(hit.get("memory") or {}, hit.get("source_agent") or active_agent)
             for hit in included_hits
         ]
+        related = []
+        if io_flag("RELATED_LINES"):
+            from app.save_pipeline.save_features import related_lines
+
+            db_path = getattr(get_memory_repository(), "db_path", None)
+            if db_path is not None:
+                related = related_lines(db_path, cards, active_agent=active_agent)
         return {
+            **({"related_lines": related} if related else {}),
             "query": safe_query,
             "mode": selected_mode,
             "count": len(cards),
