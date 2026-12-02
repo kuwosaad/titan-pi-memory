@@ -1,8 +1,9 @@
-"""Start the engine shipped beside a Titan plugin, without a global Titan CLI."""
+"""Start Titan from the exact source revision installed by Hermes."""
 from __future__ import annotations
 
-import hashlib
+import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -11,7 +12,6 @@ import sysconfig
 import tempfile
 import time
 import venv
-import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -19,11 +19,66 @@ from pathlib import Path
 # removed once nothing has launched it for this long. Some hosts (Pi) keep using
 # the interpreter path they resolved at startup, which no lock can observe.
 RECLAIM_AFTER = 3 * 24 * 3600
-# Archives that launched a runtime, one path per line. Its mtime is the last launch.
+# Plugin directories that launched a runtime, one path per line.
 OWNERS = "titan-owners"
 # On POSIX every server started through main() holds a shared lock on this file.
 IN_USE = "titan-in-use.lock"
 _held = []
+SOURCE_REPO = "https://github.com/kuwosaad/titan-pi-memory"
+PLUGIN_SUBDIR = "integrations/hermes_titan_plugin"
+LOCK_FILE = f"{PLUGIN_SUBDIR}/requirements.lock.txt"
+ENGINE_PATHS = (
+    "LICENSE",
+    "app",
+    "config/__init__.py",
+    "config/.env.example",
+    "config/embedding_models.yaml",
+    "config/extraction_models.yaml",
+    "config/settings.yaml",
+    "config/visual_config.yaml",
+    "entrypoints/__init__.py",
+    "entrypoints/main.py",
+    "entrypoints/mcp_server.py",
+    "integrations/__init__.py",
+    "integrations/codex_titan_plugin/__init__.py",
+    "integrations/codex_titan_plugin/pending_recovery.py",
+    "tools/__init__.py",
+    "tools/cli",
+    "tools/opencode/__init__.py",
+    "tools/opencode/install_plugin.py",
+    LOCK_FILE,
+)
+
+
+def _source_revision(plugin_dir: Path) -> str:
+    # The receipt beside the installed plugins is written by Hermes. The copy
+    # inside the plugin directory is informational and can be part of the repo.
+    try:
+        metadata = json.loads((plugin_dir.parent / ".install-metadata.json").read_text(encoding="utf-8"))
+        record = metadata["titan-memory"]
+        revision = record["revision"]
+        if (record["pinned"] is True
+                and record["source"] in (f"{SOURCE_REPO}#{PLUGIN_SUBDIR}", f"{SOURCE_REPO}.git#{PLUGIN_SUBDIR}")
+                and isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{40}", revision)):
+            return revision
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    raise RuntimeError("Hermes has no pinned Titan source receipt. Reinstall titan-memory from the catalog "
+                       "or install the official repository with --ref <full commit SHA>.")
+
+
+def _checkout_source(code: Path, revision: str) -> None:
+    code.mkdir()
+    with tempfile.TemporaryDirectory(prefix="titan-hermes-git-") as directory:
+        git = ["git", "-C", directory]
+        subprocess.run([*git, "init", "--bare", "--quiet"], stdout=sys.stderr, check=True)
+        subprocess.run([*git, "fetch", "--quiet", "--no-tags", "--depth=1", SOURCE_REPO, revision],
+                       stdin=subprocess.DEVNULL, stdout=sys.stderr, check=True)
+        fetched = subprocess.check_output([*git, "rev-parse", "FETCH_HEAD^{commit}"], text=True).strip()
+        if fetched != revision:
+            raise RuntimeError("The fetched Titan revision differs from the Hermes install receipt.")
+        subprocess.run([*git, f"--work-tree={code}", "checkout", "--quiet", revision, "--", *ENGINE_PATHS],
+                       stdout=sys.stderr, check=True)
 
 
 def _lock(handle, *, shared=False, blocking=True):
@@ -103,12 +158,13 @@ def _published(cache, key):
 
 
 def _still_shipped(key, owners):
-    digest = key.rsplit("-", 1)[-1]
+    revision = key.rsplit("-", 1)[-1]
     for line in owners.read_text(encoding="utf-8").splitlines():
         try:
-            if hashlib.sha256(Path(line).read_bytes()).hexdigest() == digest:
+            plugin_dir = Path(line)
+            if (plugin_dir / "titan_runtime.py").is_file() and _source_revision(plugin_dir) == revision:
                 return True
-        except OSError:
+        except RuntimeError:
             continue
     return False
 
@@ -135,8 +191,8 @@ def reclaim(cache, keep=None):
     """Delete runtimes that no launch can use any more.
 
     Candidates are interrupted installs, runtimes replaced by a rebuild, runtimes
-    whose interpreter no longer starts, and runtimes that no plugin archive on
-    disk still ships. A runtime is kept while another process is installing that
+    whose interpreter no longer starts, and revisions that no plugin on disk
+    still uses. A runtime is kept while another process is installing that
     key, while a server holds its in-use lock, or within RECLAIM_AFTER of its last
     launch.
     """
@@ -173,20 +229,19 @@ def reclaim(cache, keep=None):
             continue
 
 
-def _install(cache, key, archive, marker):
+def _install(cache, key, revision, marker):
     # Virtual environments contain absolute paths, so keep their original
     # location and publish the pointer only after installation succeeds.
     location = Path(tempfile.mkdtemp(prefix=key + "-", dir=cache))
     try:
         with _terminate_as_exit():
             print("Titan is preparing its private Python environment.", file=sys.stderr, flush=True)
+            code = location / "engine"
+            _checkout_source(code, revision)
             venv.EnvBuilder(with_pip=True).create(location)
             python = _interpreter(location)
-            code = location / "engine"
-            with zipfile.ZipFile(archive) as bundle:
-                bundle.extractall(code)
             subprocess.run([str(python), "-I", "-m", "pip", "--disable-pip-version-check", "install", "--no-input",
-                            "-r", str(code / "requirements.txt")], stdout=sys.stderr, check=True)
+                            "-r", str(code / LOCK_FILE)], stdout=sys.stderr, check=True)
             site = subprocess.check_output([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip()
             (Path(site) / "titan_engine.pth").write_text(str(code) + "\n", encoding="utf-8")
             subprocess.run([str(python), "-I", "-c", "import app, tools.cli.titan, mcp.server.fastmcp"], stdout=sys.stderr, check=True)
@@ -199,24 +254,25 @@ def _install(cache, key, archive, marker):
     return location
 
 
-def _note_launch(runtime, archive):
+def _note_launch(runtime, plugin_dir):
     owners = runtime / OWNERS
     try:
         known = owners.read_text(encoding="utf-8").splitlines() if owners.is_file() else []
-        if str(archive) not in known:
+        if str(plugin_dir) not in known:
             with owners.open("a", encoding="utf-8") as handle:
-                handle.write(str(archive) + "\n")
+                handle.write(str(plugin_dir) + "\n")
         os.utime(owners)
     except OSError:
         pass
 
 
 def managed_python():
-    archive = Path(__file__).resolve().with_name("titan_engine.zip")
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    cache = Path(os.environ.get("TITAN_PLUGIN_RUNTIME_HOME") or Path.home() / ".titan" / "plugin-runtimes").expanduser().resolve()
+    plugin_dir = Path(__file__).resolve().parent
+    revision = _source_revision(plugin_dir)
+    cache_root = os.environ.get("TITAN_PLUGIN_RUNTIME_HOME") or Path.home() / ".titan" / "plugin-runtimes"
+    cache = Path(cache_root).expanduser().resolve() / "hermes"
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-    key = f"{sys.implementation.cache_tag}-{sysconfig.get_platform()}-{digest}"
+    key = f"{sys.implementation.cache_tag}-{sysconfig.get_platform()}-{revision}"
     marker = cache / (key + ".ready")
 
     def installed():
@@ -232,8 +288,8 @@ def managed_python():
     runtime = installed()
     if runtime is None:
         with installation_lock(cache / (key + ".lock")):
-            runtime = installed() or _install(cache, key, archive, marker)
-    _note_launch(runtime, archive)
+            runtime = installed() or _install(cache, key, revision, marker)
+    _note_launch(runtime, plugin_dir)
     return _interpreter(runtime)
 
 
@@ -277,7 +333,7 @@ def main(argv):
             args = ["tools.cli.titan", *argv]
         _mark_in_use(python)
         return _hand_off([python, "-I", "-m", *args])
-    except (OSError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"Titan could not start its private runtime: {exc}", file=sys.stderr)
         return 1
 

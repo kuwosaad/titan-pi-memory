@@ -9,7 +9,6 @@ LAUNCHERS = (
     "integrations/claude_titan_plugin/scripts/titan_runtime.py",
     "integrations/codex_titan_plugin/scripts/titan_plugin_runtime.py",
     "integrations/grok_titan_plugin/scripts/titan_plugin_runtime.py",
-    "integrations/hermes_titan_plugin/titan_runtime.py",
     "integrations/opencode_titan_plugin/scripts/titan_runtime.py",
     "tools/pi_extension/titan_runtime.py",
 )

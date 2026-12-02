@@ -27,7 +27,7 @@ const runtimePaths = [
   'integrations/codex_titan_plugin',
   'integrations/hermes_titan_plugin/__init__.py',
   'integrations/hermes_titan_plugin/titan_runtime.py',
-  'integrations/hermes_titan_plugin/titan_engine.zip',
+  'integrations/hermes_titan_plugin/requirements.lock.txt',
   'integrations/hermes_titan_plugin/plugin.yaml',
   'integrations/hermes_titan_plugin/README.md',
   'integrations/opencode_titan_plugin/package.json',
