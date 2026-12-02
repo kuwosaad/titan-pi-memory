@@ -9,7 +9,6 @@ const runtimeRoot = path.join(packageRoot, 'runtime');
 const engineBundles = new Set([
   'integrations/claude_titan_plugin/scripts/titan_engine.zip',
   'integrations/codex_titan_plugin/scripts/titan_engine.zip',
-  'integrations/hermes_titan_plugin/titan_engine.zip',
   'integrations/opencode_titan_plugin/scripts/titan_engine.zip',
 ]);
 const requiredRuntimeFiles = [
@@ -30,6 +29,7 @@ const requiredRuntimeFiles = [
   'integrations/claude_titan_plugin/scripts/titan_runtime.py',
   'integrations/hermes_titan_plugin/__init__.py',
   'integrations/hermes_titan_plugin/titan_runtime.py',
+  'integrations/hermes_titan_plugin/requirements.lock.txt',
   'integrations/hermes_titan_plugin/plugin.yaml',
   'integrations/hermes_titan_plugin/README.md',
   'integrations/opencode_titan_plugin/package.json',
@@ -89,7 +89,11 @@ const windowsPersonalPathPattern = /\b[A-Z]:[\\/]Users[\\/][^\\/\s'\"<>]+/i;
 const forbiddenAgentNoteNames = new Set(['AGENTS.md', 'CONTEXT.md']);
 const forbiddenAgentNotesPattern = /(^|\/)(?:AGENTS|CONTEXT)\.md$/i;
 const forbiddenAgentNotesSuffixPattern = /(^|\/)[^/]*_agents\.md$/i;
-const allowedExtensionlessFiles = new Set(['LICENSE', 'requirements.txt']);
+const allowedExtensionlessFiles = new Set([
+  'LICENSE',
+  'requirements.txt',
+  'integrations/hermes_titan_plugin/requirements.lock.txt',
+]);
 const allowedLegacyReferences = new Map([
   ['app/graph/clusters.py', [/"karu"/i]],
   ['app/save_pipeline/pipeline.py', [/openclaw-hook:titan-karu-bridge/i]],

@@ -7,30 +7,33 @@ Codex app-server runtime supports on-demand Titan recall through MCP.
 
 ## Connect your profile
 
-Use Hermes Agent 0.23.4 or later. This version of the plugin includes a launcher
-that prepares Titan's Python runtime under your account. From a checkout of
-this version, copy the plugin to the active Hermes profile and enable it:
+Use Hermes Agent 0.23.4 or later, Git, and Python 3.10 or later with venv and pip.
+Install and enable Titan from the Hermes catalog:
 
 ```bash
-hermes_home="${HERMES_HOME:-$HOME/.hermes}"
-mkdir -p "$hermes_home/plugins/titan-memory"
-cp integrations/hermes_titan_plugin/{plugin.yaml,__init__.py,titan_runtime.py,titan_engine.zip} \
-  "$hermes_home/plugins/titan-memory/"
-hermes plugins enable titan-memory
+hermes plugins install titan-memory --enable
 hermes titan-connect --configure-providers
 ```
 
-Catalog releases before 0.2.0 use the earlier setup. When the catalog lists
-this revision or later, use `hermes plugins install titan-memory --enable` in place of the
-copy and enable steps. For a named profile, select it with Hermes' `-p NAME`
-flag and copy into its plugin directory. For example, use
-`hermes -p work titan-connect --configure-providers` to configure the work profile.
+Catalog releases before 0.2.0 use the earlier setup. To install a specific
+revision outside the catalog, pass the official repository and a full commit
+SHA to Hermes. Set `revision` to the GitHub commit you want to install:
+
+```bash
+hermes plugins install 'https://github.com/kuwosaad/titan-pi-memory#integrations/hermes_titan_plugin' \
+  --ref "$revision" --enable
+```
+
+Use Hermes' `-p NAME` flag for both commands to set up a named profile.
 
 The connection command prepares the runtime, opens provider setup, configures the
 profile's local `titan-memory` MCP server and grants this plugin permission to
 call it. Use `hermes titan-connect` if you already configured your providers.
-The first run needs network access for the runtime. Restart the chat or gateway
-when setup finishes. OpenCode Go extraction needs a credential and the default
+On first run, Titan fetches the source at the exact commit Hermes installed,
+then installs the versions in `requirements.lock.txt` from PyPI into a private
+environment under `~/.titan/plugin-runtimes/hermes`. Later launches reuse that
+environment. Restart the chat or gateway when setup finishes. OpenCode Go
+extraction needs a credential and the default
 Ollama embedding model must be available locally. Provider setup offers other
 choices.
 

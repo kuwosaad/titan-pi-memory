@@ -130,7 +130,7 @@ class ReleaseArtifactTests(unittest.TestCase):
 
             # Native hosts execute the nested engine, so the release gate must
             # inspect changes inside those ZIPs even when the outer list matches.
-            engine = package_root / "runtime/integrations/hermes_titan_plugin/titan_engine.zip"
+            engine = package_root / "runtime/integrations/claude_titan_plugin/scripts/titan_engine.zip"
             with zipfile.ZipFile(engine, "a") as modified:
                 modified.writestr("extra.py", "pass\n")
             checked = run([sys.executable, str(GATE), "--pack", "--root", str(candidate)], cwd=ROOT)
