@@ -15,6 +15,8 @@ from typing import Any, Awaitable, Callable
 
 import uvicorn
 
+from app.api.security import local_headers_ok
+
 from .common import (
     RuntimeState,
     atomic_write_state,
@@ -140,8 +142,11 @@ class RuntimeGateway:
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
-        headers = {key.lower(): value for key, value in scope.get("headers", [])}
-        if not secrets.compare_digest(headers.get(b"x-titan-claude-token", b""), self.token):
+        if not local_headers_ok(scope):
+            await self._json(send, 403, {"error": "forbidden"})
+            return
+        tokens = [value for key, value in scope.get("headers", []) if key.lower() == b"x-titan-claude-token"]
+        if len(tokens) != 1 or not secrets.compare_digest(tokens[0], self.token):
             await self._json(send, 401, {"error": "unauthorized"})
             return
         self.last_activity = time.monotonic()
@@ -446,7 +451,6 @@ async def _serve(args: argparse.Namespace) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--token", required=True)
     parser.add_argument("--agent", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--owner-nonce", required=True)
@@ -456,7 +460,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     try:
-        asyncio.run(_serve(build_parser().parse_args()))
+        args = build_parser().parse_args()
+        args.token = os.environ.pop("TITAN_CLAUDE_DAEMON_TOKEN", "")
+        if not args.token:
+            raise RuntimeError("Missing Claude daemon token")
+        asyncio.run(_serve(args))
     except BlockingIOError:
         return 2
     return 0

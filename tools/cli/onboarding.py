@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hmac
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -243,20 +245,36 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _headers_ok(self, api=False):
+        hosts = self.headers.get_all('Host', [])
+        origins = self.headers.get_all('Origin', [])
+        fetch_sites = self.headers.get_all('Sec-Fetch-Site', [])
+        tokens = self.headers.get_all('X-Titan-Token', [])
+        auths = self.headers.get_all('Authorization', [])
         host = f'127.0.0.1:{self.server.server_port}'
-        if self.headers.get('Host') != host:
+        if (hosts != [host] or len(origins) > 1 or len(fetch_sites) > 1 or
+                len(tokens) > 1 or len(auths) > 1 or (tokens and auths)):
             return False
-        origin = self.headers.get('Origin')
-        if origin and origin != 'http://' + host:
+        if origins and origins[0] != 'http://' + host:
             return False
-        if api and not hmac.compare_digest(self.headers.get('X-Titan-Token', '').encode('utf-8'), self.server.token.encode('ascii')):
+        if fetch_sites and fetch_sites[0].lower() not in {'none', 'same-origin'}:
             return False
-        return True
+        token = self.headers.get('X-Titan-Token', '').encode('utf-8')
+        auth = self.headers.get('Authorization', '')
+        if not token and auth.startswith('Basic '):
+            try:
+                username, token = base64.b64decode(auth[6:], validate=True).split(b':', 1)
+                if username != b'titan':
+                    token = b''
+            except (ValueError, binascii.Error):
+                token = b''
+        return hmac.compare_digest(token, self.server.token.encode('ascii'))
 
     def _send(self, code, body, content_type='application/json'):
         if isinstance(body, dict):
             body = json.dumps(body).encode()
         self.send_response(code)
+        if code == 401:
+            self.send_header('WWW-Authenticate', 'Basic realm="Titan setup"')
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
@@ -269,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if not self._headers_ok(path.startswith('/api/')):
-            return self._send(403, {'error': 'Forbidden'})
+            return self._send(401 if not self.headers.get('Authorization') and not self.headers.get('X-Titan-Token') else 403, {'error': 'Forbidden'})
         if path == '/api/state':
             agent = parse_qs(urlsplit(self.path).query).get('agent', [self.server.agent])[0]
             if agent not in {a['id'] for a in self.server.agents}:
@@ -362,8 +380,9 @@ def run_onboarding(agent='opencode', *, scope='global', config_path=None, open_b
     if not providers_only and agent not in {a['id'] for a in AGENTS}:
         raise ValueError('Unsupported onboarding agent')
     server = OnboardingServer(agent, scope, config_path, providers_only=providers_only)
-    url = f'http://127.0.0.1:{server.server_port}/#{server.token}'
+    url = f'http://127.0.0.1:{server.server_port}/'
     print(f'[titan] Open onboarding: {url}', flush=True)
+    print(f'[titan] Browser sign-in: username titan, password {server.token}', flush=True)
     if open_browser:
         webbrowser.open(url)
     # Bound idle lifetime; a running installation is allowed to finish.

@@ -36,7 +36,7 @@ def _identity(state: RuntimeState) -> dict | None:
         response = httpx.get(
             f"http://127.0.0.1:{state.port}/identity",
             headers={"X-Titan-Claude-Token": state.token},
-            timeout=0.5,
+            timeout=0.5, trust_env=False, follow_redirects=False,
         )
         if response.status_code != 200:
             return None
@@ -79,7 +79,7 @@ def _stop_verified_owner(state: RuntimeState, *, timeout: float = 5.0) -> bool:
         response = httpx.post(
             f"http://127.0.0.1:{state.port}/shutdown",
             headers={"X-Titan-Claude-Token": state.token},
-            timeout=1.0,
+            timeout=1.0, trust_env=False, follow_redirects=False,
         )
         if response.status_code == 409:
             return False
@@ -189,7 +189,7 @@ async def run_proxy() -> None:
     state = await asyncio.to_thread(ensure_daemon)
     headers = {"X-Titan-Claude-Token": state.token}
     lease_id = secrets.token_urlsafe(18)
-    async with httpx.AsyncClient(headers=headers, timeout=None) as client:
+    async with httpx.AsyncClient(headers=headers, timeout=None, trust_env=False, follow_redirects=False) as client:
         await _lease_request(client, state, "open", lease_id)
         stop_heartbeat = asyncio.Event()
 

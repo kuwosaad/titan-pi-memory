@@ -21,10 +21,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, constants, realpathSync, chmodSync, mkdirSync, existsSync, copyFileSync, writeFileSync, readFileSync } from "node:fs";
+import { appendFileSync, constants, realpathSync, chmodSync, mkdirSync, existsSync, copyFileSync, writeFileSync, readFileSync, openSync, readSync, fstatSync, closeSync } from "node:fs";
 import { spawn, type ChildProcess, type SpawnOptionsWithoutStdio } from "node:child_process";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { request as httpRequest } from "node:http";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -46,6 +45,67 @@ const TITAN_HOME = resolve(process.env.TITAN_HOME || DEFAULT_TITAN_HOME);
 
 /** Titan HTTP API base URL for Pi */
 const TITAN_API_BASE = (process.env.TITAN_PI_API_URL || `http://127.0.0.1:${process.env.TITAN_PI_PORT || "8002"}`).replace(/\/$/, "");
+
+/** Read the server's private workspace token without putting it in a URL. */
+function titanToken(): string {
+  let fd: number | undefined;
+  try {
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0);
+    fd = openSync(resolve(TITAN_HOME, "runtime", "http-token"), flags);
+    const info = fstatSync(fd);
+    if (!info.isFile() || (process.platform !== "win32" &&
+        ((info.mode & 0o077) !== 0 || info.uid !== process.geteuid?.()))) return "";
+    const bytes = Buffer.alloc(65);
+    const count = readSync(fd, bytes, 0, bytes.length, 0);
+    const token = bytes.subarray(0, count).toString("latin1");
+    return /^[0-9a-f]{64}$/.test(token) ? token : "";
+  } catch { return ""; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
+function localApiUrl(url: string): boolean {
+  const endpoint = new URL(url);
+  return endpoint.protocol === "http:" && ["127.0.0.1", "localhost"].includes(endpoint.hostname)
+    && !endpoint.username && !endpoint.password;
+}
+
+function titanFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  if (!localApiUrl(url)) throw new Error("Titan API must use a local HTTP address");
+  if (init.body !== undefined && init.body !== null && typeof init.body !== "string") {
+    throw new Error("Unsupported Titan request body");
+  }
+  const headers = new Headers(init.headers);
+  const token = titanToken();
+  if (token) headers.set("X-Titan-Token", token);
+  return new Promise((resolvePromise, rejectPromise) => {
+    // An explicit direct agent bypasses environment and global proxy settings.
+    const request = httpRequest(url, {
+      method: init.method || "GET", headers: Object.fromEntries(headers.entries()),
+      agent: false, signal: init.signal || undefined,
+    }, (response) => {
+      const status = response.statusCode || 500;
+      if (status >= 300 && status < 400) {
+        response.resume();
+        rejectPromise(new Error("Titan API redirects are not allowed"));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("error", rejectPromise);
+      response.on("end", () => {
+        const resultHeaders = new Headers();
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (typeof value === "string") resultHeaders.set(name, value);
+          else if (value) for (const item of value) resultHeaders.append(name, item);
+        }
+        const body = [204, 205, 304].includes(status) ? null : Buffer.concat(chunks);
+        resolvePromise(new Response(body, { status, headers: resultHeaders }));
+      });
+    });
+    request.on("error", rejectPromise);
+    request.end(init.body || undefined);
+  });
+}
 
 /** Spool directory for trace events */
 const SPOOL_DIR =
@@ -230,14 +290,14 @@ function extractTextContent(
 async function inspectServer(): Promise<"ready" | "offline" | "occupied"> {
   let response: Response;
   try {
-    response = await fetch(`${TITAN_API_BASE}/api/runtime`, { signal: AbortSignal.timeout(3000) });
+    response = await titanFetch(`${TITAN_API_BASE}/api/runtime`, { signal: AbortSignal.timeout(3000) });
   } catch {
     return "offline";
   }
   if (!response.ok) return "occupied";
   try {
     const runtime = await response.json() as TitanRuntimeResponse;
-    if (runtime.agent_name === "pi" && typeof runtime.titan_home === "string" &&
+    if (runtime.http_auth === "token-v1" && runtime.agent_name === "pi" && typeof runtime.titan_home === "string" &&
         realpathSync(runtime.titan_home) === realpathSync(TITAN_HOME)) return "ready";
   } catch {
     // An unrelated service can answer HTTP without identifying a Titan workspace.
@@ -384,6 +444,7 @@ interface TitanRetrieveResponse {
 }
 
 interface TitanRuntimeResponse {
+  http_auth?: string;
   agent_name?: string;
   titan_home?: string;
   base_dir?: string;
@@ -568,7 +629,7 @@ async function apiRetrieve(
   if (options.date_from) params.set("from_date", options.date_from);
   if (options.date_to) params.set("to_date", options.date_to);
   const url = `${TITAN_API_BASE}/api/retrieve?${params.toString()}`;
-  const res = await fetch(url);
+  const res = await titanFetch(url);
   return (await safeJson(res)) as unknown as TitanRetrieveResponse;
 }
 
@@ -580,17 +641,17 @@ async function apiGetScene(
   if (source_agent) params.set("source_agent", source_agent);
   const query = params.toString();
   const url = `${TITAN_API_BASE}/api/scenes/${encodeURIComponent(sceneId)}${query ? `?${query}` : ""}`;
-  const res = await fetch(url);
+  const res = await titanFetch(url);
   return safeJson(res);
 }
 
 async function apiGetRecentMemories(limit = 8): Promise<{ memories: TitanMemory[]; count: number; total?: number }> {
-  const res = await fetch(`${TITAN_API_BASE}/api/memories?limit=${limit}`);
+  const res = await titanFetch(`${TITAN_API_BASE}/api/memories?limit=${limit}`);
   return (await safeJson(res)) as unknown as { memories: TitanMemory[]; count: number; total?: number };
 }
 
 async function apiGetRuntime(): Promise<TitanRuntimeResponse> {
-  const res = await fetch(`${TITAN_API_BASE}/api/runtime`);
+  const res = await titanFetch(`${TITAN_API_BASE}/api/runtime`);
   return (await safeJson(res)) as TitanRuntimeResponse;
 }
 
@@ -605,7 +666,7 @@ async function apiGetClusters(options: {
   params.set("detail_limit", String(options.detailLimit ?? 12));
   if (options.clusterId !== undefined) params.set("cluster_id", String(options.clusterId));
   if (options.sessionId) params.set("session_id", options.sessionId);
-  const res = await fetch(`${TITAN_API_BASE}/api/clusters?${params.toString()}`);
+  const res = await titanFetch(`${TITAN_API_BASE}/api/clusters?${params.toString()}`);
   return (await safeJson(res)) as unknown as TitanClustersResponse;
 }
 
@@ -622,12 +683,12 @@ async function apiAnalyzeClusters(options: {
   params.set("detail_limit", String(options.detailLimit ?? 8));
   if (options.question) params.set("question", options.question);
   if (options.sessionId) params.set("session_id", options.sessionId);
-  const res = await fetch(`${TITAN_API_BASE}/api/clusters/analyze?${params.toString()}`);
+  const res = await titanFetch(`${TITAN_API_BASE}/api/clusters/analyze?${params.toString()}`);
   return (await safeJson(res)) as unknown as TitanCortexAnalysisResponse;
 }
 
 async function apiStoreTracePacket(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const res = await fetch(`${TITAN_API_BASE}/api/trace`, {
+  const res = await titanFetch(`${TITAN_API_BASE}/api/trace`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ outcome: "", ...payload }),
@@ -641,7 +702,7 @@ function describeTrace(result: Record<string, unknown>): string {
 }
 
 async function apiGetPatternStatus(): Promise<TitanPatternStatus> {
-  const res = await fetch(`${TITAN_API_BASE}/api/patterns/status`);
+  const res = await titanFetch(`${TITAN_API_BASE}/api/patterns/status`);
   return (await safeJson(res)) as unknown as TitanPatternStatus;
 }
 
@@ -658,7 +719,7 @@ async function apiGetPatternEvidencePacket(options: {
   if (options.sessionId) body.session_id = options.sessionId;
   if (options.mode) body.mode = options.mode;
   if (options.packetType) body.packet_type = options.packetType;
-  const res = await fetch(`${TITAN_API_BASE}/api/patterns/evidence-packet`, {
+  const res = await titanFetch(`${TITAN_API_BASE}/api/patterns/evidence-packet`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -672,17 +733,17 @@ async function apiListPatterns(options: { status?: string; scope?: string; limit
   if (options.scope) params.set("scope", options.scope);
   params.set("limit", String(options.limit ?? 50));
   const suffix = params.toString();
-  const res = await fetch(`${TITAN_API_BASE}/api/patterns${suffix ? `?${suffix}` : ""}`);
+  const res = await titanFetch(`${TITAN_API_BASE}/api/patterns${suffix ? `?${suffix}` : ""}`);
   return safeJson(res);
 }
 
 async function apiGetPattern(patternId: string): Promise<Record<string, unknown>> {
-  const res = await fetch(`${TITAN_API_BASE}/api/patterns/${encodeURIComponent(patternId)}`);
+  const res = await titanFetch(`${TITAN_API_BASE}/api/patterns/${encodeURIComponent(patternId)}`);
   return safeJson(res);
 }
 
 async function apiCreatePattern(payload: TitanPatternCreateInput): Promise<Record<string, unknown>> {
-  const res = await fetch(`${TITAN_API_BASE}/api/patterns`, {
+  const res = await titanFetch(`${TITAN_API_BASE}/api/patterns`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -691,12 +752,12 @@ async function apiCreatePattern(payload: TitanPatternCreateInput): Promise<Recor
 }
 
 async function apiUpdatePatternStatus(patternId: string, status: "accept" | "reject"): Promise<Record<string, unknown>> {
-  const res = await fetch(`${TITAN_API_BASE}/api/patterns/${encodeURIComponent(patternId)}/${status}`, { method: "POST" });
+  const res = await titanFetch(`${TITAN_API_BASE}/api/patterns/${encodeURIComponent(patternId)}/${status}`, { method: "POST" });
   return safeJson(res);
 }
 
 async function apiMarkPatternsProcessed(payload: TitanPatternMarkProcessedInput): Promise<Record<string, unknown>> {
-  const res = await fetch(`${TITAN_API_BASE}/api/patterns/mark-processed`, {
+  const res = await titanFetch(`${TITAN_API_BASE}/api/patterns/mark-processed`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -710,7 +771,7 @@ async function apiExportPatternBundle(options: {
   includeProgress?: boolean;
   limit?: number;
 } = {}): Promise<Record<string, unknown>> {
-  const res = await fetch(`${TITAN_API_BASE}/api/patterns/bundle/export`, {
+  const res = await titanFetch(`${TITAN_API_BASE}/api/patterns/bundle/export`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -724,7 +785,7 @@ async function apiExportPatternBundle(options: {
 }
 
 async function apiImportPatternBundle(bundle: Record<string, unknown>, options: { overwrite?: boolean; importProgress?: boolean } = {}): Promise<Record<string, unknown>> {
-  const res = await fetch(`${TITAN_API_BASE}/api/patterns/bundle/import`, {
+  const res = await titanFetch(`${TITAN_API_BASE}/api/patterns/bundle/import`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -951,15 +1012,6 @@ function parseTitanCortexArgs(rawArgs: string): { clusterIds: number[]; question
   return { clusterIds, question: question || undefined };
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
 async function openUrl(url: string): Promise<void> {
   const platform = process.platform;
   const command = platform === "darwin" ? "open" : platform === "win32" ? "cmd" : "xdg-open";
@@ -972,81 +1024,6 @@ async function openUrl(url: string): Promise<void> {
   });
 }
 
-function graphWrapperHtml(graphUrl: string, closeUrl: string): string {
-  const safeGraphUrl = escapeHtml(graphUrl);
-  const safeCloseUrl = escapeHtml(closeUrl);
-  return `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>Titan Memory Graph</title>
-  <style>
-    html, body { margin: 0; width: 100%; height: 100%; background: #080b10; overflow: hidden; }
-    iframe { display: block; width: 100%; height: 100%; border: 0; }
-  </style>
-</head>
-<body>
-  <iframe src="${safeGraphUrl}" title="Titan Memory Graph"></iframe>
-  <script>
-    const closeUrl = "${safeCloseUrl}";
-    let sent = false;
-    function notifyClosed() {
-      if (sent) return;
-      sent = true;
-      try { navigator.sendBeacon(closeUrl, "closed"); }
-      catch (_) { try { fetch(closeUrl, { method: "POST", keepalive: true, mode: "no-cors", body: "closed" }); } catch (_) {} }
-    }
-    window.addEventListener("pagehide", notifyClosed);
-    window.addEventListener("beforeunload", notifyClosed);
-  </script>
-</body>
-</html>`;
-}
-
-async function openGraphAndWait(graphUrl: string): Promise<void> {
-  let server: Server | undefined;
-  await new Promise<void>((resolvePromise, rejectPromise) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      server?.close();
-      resolvePromise();
-    };
-
-    server = createServer((req, res) => {
-      if (req.url?.startsWith("/closed")) {
-        res.writeHead(204, { "Access-Control-Allow-Origin": "*" });
-        res.end();
-        finish();
-        return;
-      }
-
-      if (req.url === "/" || req.url?.startsWith("/?")) {
-        const address = server?.address() as AddressInfo;
-        const closeUrl = `http://localhost:${address?.port ?? 8002}/closed`;
-        const html = graphWrapperHtml(graphUrl, closeUrl);
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(html);
-        return;
-      }
-
-      res.writeHead(404);
-      res.end("not found");
-    });
-
-    server.on("error", rejectPromise);
-    server.listen(0, "127.0.0.1", async () => {
-      try {
-        const address = server?.address() as AddressInfo;
-        await openUrl(`http://127.0.0.1:${address.port}/`);
-      } catch (err) {
-        server?.close();
-        rejectPromise(err);
-      }
-    });
-  });
-}
 
 // ---------------------------------------------------------------------------
 // Extension entry point
@@ -1875,9 +1852,9 @@ export default function titanPiExtension(pi: ExtensionAPI) {
         env: { ...process.env, TITAN_HOME, TITAN_AGENT_NAME: "pi", PYTHONUNBUFFERED: "1" },
       }, (chunk) => {
         onboardingOutput += chunk;
-        const match = onboardingOutput.match(/\[titan\] Open onboarding: (http:\/\/127\.0\.0\.1:\d+\/#[^\s]+)/);
+        const match = onboardingOutput.match(/\[titan\] Open onboarding: (http:\/\/127\.0\.0\.1:\d+\/)\s+\[titan\] Browser sign-in: username titan, password ([^\s]+)/);
         if (match) {
-          ctx.ui.notify(`If your browser did not open, visit ${match[1]}`, "info");
+          ctx.ui.notify(`Open ${match[1]}. Browser sign-in: username titan, password ${match[2]}`, "info");
           onboardingOutput = "";
         }
       });
@@ -1928,6 +1905,7 @@ export default function titanPiExtension(pi: ExtensionAPI) {
           [
             "Titan knowledge graph opened in your browser.",
             graphUrl,
+            `Browser sign-in: username titan, password ${titanToken()}`,
             "Pi is still usable — close the browser tab whenever you're done.",
           ].join("\n"),
           "info",
@@ -1970,6 +1948,7 @@ export default function titanPiExtension(pi: ExtensionAPI) {
           [
             "Titan pattern graph opened in your browser.",
             url.toString(),
+            `Browser sign-in: username titan, password ${titanToken()}`,
             "Node color = status. Node size = confidence + evidence count. Edges = shared evidence, triggers, supports, contradicts, supersedes.",
           ].join("\n"),
           "info",

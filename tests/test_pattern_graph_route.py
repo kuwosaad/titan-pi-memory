@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
+from tests.http_client import TestClient
 
 from entrypoints.main import app
 

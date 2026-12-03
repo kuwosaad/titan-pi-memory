@@ -625,6 +625,8 @@ def run_graph(
     host: str = "127.0.0.1",
     port: int = DEFAULT_GRAPH_PORT,
 ) -> int:
+    if host not in {"127.0.0.1", "localhost"}:
+        raise ValueError("Graph servers can only bind to 127.0.0.1 or localhost")
     normalized_agent = _normalize_agent_name(agent)
     agent_home = configure_runtime_for_agent(normalized_agent)
     selected_port, used_fallback_port = _select_graph_port(host, port)
@@ -643,7 +645,9 @@ def run_graph(
         print(f"[titan] Sessions: {preview}")
     if used_fallback_port:
         print(f"[titan] Port {port} is busy. Using {selected_port} instead.")
+    from app.api.security import http_token
     print(f"[titan] Graph URL: {url}")
+    print(f"[titan] Browser sign-in: username titan, password {http_token(agent_home)}")
     if session_id:
         print(f"[titan] Viewing session: {session_id}")
     if open_browser:
@@ -667,6 +671,8 @@ def run_pattern_graph(
     port: int = DEFAULT_GRAPH_PORT,
     limit: int = 500,
 ) -> int:
+    if host not in {"127.0.0.1", "localhost"}:
+        raise ValueError("Graph servers can only bind to 127.0.0.1 or localhost")
     normalized_agent = _normalize_agent_name(agent)
     agent_home = configure_runtime_for_agent(normalized_agent)
     selected_port, used_fallback_port = _select_graph_port(host, port)
@@ -687,7 +693,9 @@ def run_pattern_graph(
     print(f"[titan] Patterns: {accepted_count} accepted, {candidate_count} candidate")
     if used_fallback_port:
         print(f"[titan] Port {port} is busy. Using {selected_port} instead.")
+    from app.api.security import http_token
     print(f"[titan] Pattern graph URL: {url}")
+    print(f"[titan] Browser sign-in: username titan, password {http_token(agent_home)}")
     if open_browser:
         webbrowser.open(url)
 
@@ -3039,7 +3047,10 @@ def _stop_verified_claude_runtime(*, timeout: float = 5.0) -> tuple[bool, str]:
     """Stop only an authenticated runtime whose live identity matches private state."""
 
     from urllib.error import HTTPError, URLError
-    from urllib.request import Request, urlopen
+    from urllib.request import Request
+    from app.api.security import local_http_opener
+
+    opener = local_http_opener()
 
     for path in _claude_runtime_state_paths():
         if not path.exists():
@@ -3058,7 +3069,7 @@ def _stop_verified_claude_runtime(*, timeout: float = 5.0) -> tuple[bool, str]:
         headers = {"X-Titan-Claude-Token": token}
         try:
             identity_request = Request(f"http://127.0.0.1:{port}/identity", headers=headers)
-            with urlopen(identity_request, timeout=1.0) as response:
+            with opener.open(identity_request, timeout=1.0) as response:
                 identity = json.loads(response.read().decode("utf-8"))
         except (OSError, HTTPError, URLError, ValueError, json.JSONDecodeError) as exc:
             return False, f"refusing purge because active Claude runtime identity could not be verified: {exc}"
@@ -3075,7 +3086,7 @@ def _stop_verified_claude_runtime(*, timeout: float = 5.0) -> tuple[bool, str]:
                 headers={**headers, "Content-Type": "application/json"},
                 method="POST",
             )
-            with urlopen(shutdown_request, timeout=1.0) as response:
+            with opener.open(shutdown_request, timeout=1.0) as response:
                 result = json.loads(response.read().decode("utf-8"))
             if result.get("ok") is not True:
                 return False, "Claude runtime rejected graceful shutdown"
@@ -3230,7 +3241,9 @@ def run_doctor(*, agent: str = DEFAULT_AGENT_NAME) -> int:
             stored_pid = None
         try:
             import urllib.request
-            req = urllib.request.urlopen(f"http://127.0.0.1:{runtime_port}/api/runtime", timeout=3)
+            from app.api.security import http_token, local_http_opener
+            request = urllib.request.Request(f"http://127.0.0.1:{runtime_port}/api/runtime", headers={"X-Titan-Token": http_token(agent_home)})
+            req = local_http_opener().open(request, timeout=3)
             runtime = json.loads(req.read())
             actual_pid = runtime.get("pid")
             if actual_pid and stored_pid and actual_pid != stored_pid:

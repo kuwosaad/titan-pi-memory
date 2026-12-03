@@ -44,7 +44,7 @@ class OnboardingTests(unittest.TestCase):
         return result
 
     def test_state_requires_token_and_rejects_host_and_origin(self):
-        self.assertEqual(self.request('GET', '/api/state')[0], 403)
+        self.assertEqual(self.request('GET', '/api/state')[0], 401)
         token = {'X-Titan-Token': self.server.token}
         status, body = self.request('GET', '/api/state', headers=token)
         self.assertEqual(status, 200)

@@ -241,15 +241,13 @@ def daemon_lease(name: str | None = None) -> Iterator[None]:
             _unlock_file(handle)
 
 
-def daemon_command(port: int, token: str, name: str, owner_nonce: str, started_at: float) -> list[str]:
+def daemon_command(port: int, name: str, owner_nonce: str, started_at: float) -> list[str]:
     return [
         sys.executable,
         "-m",
         "runtime.daemon",
         "--port",
         str(port),
-        "--token",
-        token,
         "--agent",
         name,
         "--version",
@@ -273,6 +271,7 @@ def spawn_daemon(
     log = log_path.open("ab", buffering=0)
     _chmod_private(log_path)
     env = os.environ.copy()
+    env["TITAN_CLAUDE_DAEMON_TOKEN"] = token
     env["TITAN_AGENT_NAME"] = name
     env["TITAN_CLAUDE_DATA"] = str(data_root())
     plugin_root = str(Path(__file__).resolve().parents[1])
@@ -289,7 +288,7 @@ def spawn_daemon(
     else:
         kwargs["start_new_session"] = True
     process = subprocess.Popen(
-        daemon_command(port, token, name, owner_nonce, started_at),
+        daemon_command(port, name, owner_nonce, started_at),
         **kwargs,
     )
     log.close()

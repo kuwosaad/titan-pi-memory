@@ -17,6 +17,11 @@ EXTENSION = Path(__file__).resolve().parents[1] / "tools/pi_extension/index.ts"
 @pytest.mark.skipif(not shutil.which("pi"), reason="Pi CLI is required for the native RPC test")
 def test_save_requires_a_valid_response_and_preserves_pi_session(tmp_path):
     home = tmp_path / "titan"
+    token = "a" * 64
+    token_path = home / "runtime" / "http-token"
+    token_path.parent.mkdir(parents=True)
+    token_path.write_text(token)
+    token_path.chmod(0o600)
     captured = []
     agent_name = "pi"
 
@@ -27,10 +32,12 @@ def test_save_requires_a_valid_response_and_preserves_pi_session(tmp_path):
             self.wfile.write(json.dumps(data).encode())
 
         def do_GET(self):
+            assert self.headers.get("X-Titan-Token") == token
             assert self.path == "/api/runtime"
-            self.reply(200, {"agent_name": agent_name, "titan_home": str(home)})
+            self.reply(200, {"agent_name": agent_name, "titan_home": str(home), "http_auth": "token-v1"})
 
         def do_POST(self):
+            assert self.headers.get("X-Titan-Token") == token
             assert self.path == "/api/trace"
             captured.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             if len(captured) == 1:
@@ -47,7 +54,8 @@ def test_save_requires_a_valid_response_and_preserves_pi_session(tmp_path):
     session_id = str(uuid.uuid4())
     env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR", "SystemRoot") if key in os.environ}
     env.update(PI_CODING_AGENT_DIR=str(tmp_path / "pi"), PI_OFFLINE="1", TITAN_HOME=str(home),
-               TITAN_PI_API_URL=f"http://127.0.0.1:{server.server_port}")
+               TITAN_PI_API_URL=f"http://127.0.0.1:{server.server_port}",
+               HTTP_PROXY="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9", NO_PROXY="", no_proxy="")
     command = ["pi", "--mode", "rpc", "--offline", "--no-approve", "--no-mcp", "--no-extensions",
                "--no-context-files", "--session-id", session_id, "-e", str(EXTENSION)]
     try:

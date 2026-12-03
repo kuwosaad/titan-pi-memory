@@ -103,6 +103,7 @@ def runtime() -> dict:
 
     return {
         "pid": os.getpid(),
+        "http_auth": "token-v1",
         "started_at": _STARTED_AT,
         "port": int(os.getenv("TITAN_PORT", settings.get("port", 8000))),
         "recency_default": settings.get("retrieval_recency_days"),

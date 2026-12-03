@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
+from tests.http_client import TestClient
 from pydantic import ValidationError
 
 from app.patterns.api import PatternEvidencePacketRequest
