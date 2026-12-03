@@ -123,6 +123,8 @@ class PatternGraphTests(unittest.TestCase):
 
             self.assertIn("Titan Pattern Graph", html)
             self.assertIn("const graphData", html)
+            self.assertIn('src="/pattern-graph/assets/3d-force-graph.min.js"', html)
+            self.assertNotIn("unpkg.com", html)
             self.assertIn(pattern.id, html)
             self.assertIn("Node color = status", html)
 

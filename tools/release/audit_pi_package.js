@@ -8,6 +8,9 @@ const requiredPiPayloads = [
   'README.md',
   'LICENSE',
   'requirements.txt',
+  'requirements.lock.txt',
+  'app/graph/ui/vendor/3d-force-graph.min.js',
+  'app/graph/ui/vendor/3d-force-graph.LICENSE',
   'package.json',
   'app/api/routes.py',
   'app/graph/cortex_analysis.py',
@@ -195,6 +198,9 @@ for (const entry of packageFiles) {
     continue;
   }
 
+  if (relative === 'app/graph/ui/vendor/3d-force-graph.LICENSE') {
+    text = text.replace(/^Copyright \(c\) 2015 egoist 0x142857@gmail\.com$/m, 'Copyright notice');
+  }
   for (const [label, pattern] of forbiddenTextPatterns) {
     if (pattern.test(text)) violations.push(`${relative}: ${label}`);
   }

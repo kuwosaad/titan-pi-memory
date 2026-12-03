@@ -162,7 +162,7 @@ def _run_canonical_audit(package_root: Path) -> None:
             raise GateError(f"{bundle.relative_to(runtime)}: plugins must ship identical engine archives")
     try:
         with zipfile.ZipFile(first) as archive:
-            if not {"requirements.txt", "tools/cli/titan.py", "entrypoints/mcp_server.py"} <= set(archive.namelist()):
+            if not {"requirements.txt", "requirements.lock.txt", "tools/cli/titan.py", "entrypoints/mcp_server.py"} <= set(archive.namelist()):
                 raise GateError(f"{first.relative_to(runtime)}: incomplete engine zip")
             for member in archive.infolist():
                 source = _root_path(runtime, member.filename)

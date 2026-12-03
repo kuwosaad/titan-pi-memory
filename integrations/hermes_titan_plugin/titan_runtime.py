@@ -26,7 +26,7 @@ IN_USE = "titan-in-use.lock"
 _held = []
 SOURCE_REPO = "https://github.com/kuwosaad/titan-pi-memory"
 PLUGIN_SUBDIR = "integrations/hermes_titan_plugin"
-LOCK_FILE = f"{PLUGIN_SUBDIR}/requirements.lock.txt"
+LOCK_FILE = "requirements.lock.txt"
 ENGINE_PATHS = (
     "LICENSE",
     "app",
@@ -238,10 +238,10 @@ def _install(cache, key, revision, marker):
             print("Titan is preparing its private Python environment.", file=sys.stderr, flush=True)
             code = location / "engine"
             _checkout_source(code, revision)
-            venv.EnvBuilder(with_pip=True).create(location)
+            venv.EnvBuilder(with_pip=True, symlinks=os.name != "nt").create(location)
             python = _interpreter(location)
             subprocess.run([str(python), "-I", "-m", "pip", "--disable-pip-version-check", "install", "--no-input",
-                            "-r", str(code / LOCK_FILE)], stdout=sys.stderr, check=True)
+                            "--require-hashes", "--only-binary=:all:", "-r", str(code / LOCK_FILE)], stdout=sys.stderr, check=True)
             site = subprocess.check_output([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip()
             (Path(site) / "titan_engine.pth").write_text(str(code) + "\n", encoding="utf-8")
             subprocess.run([str(python), "-I", "-c", "import app, tools.cli.titan, mcp.server.fastmcp"], stdout=sys.stderr, check=True)

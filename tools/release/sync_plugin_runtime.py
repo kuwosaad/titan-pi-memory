@@ -13,7 +13,7 @@ LAUNCHERS = (
     "tools/pi_extension/titan_runtime.py",
 )
 FILES = (
-    "LICENSE", "requirements.txt", "app/**/*.py", "app/graph/ui/*.js", "app/graph/ui/*.html",
+    "LICENSE", "requirements.txt", "requirements.lock.txt", "app/**/*.py", "app/graph/ui/*.js", "app/graph/ui/*.html",
     "app/graph/ui/*.css", "app/graph/ui/vendor/*.js", "app/graph/ui/vendor/*.LICENSE",
     "entrypoints/__init__.py", "entrypoints/main.py", "entrypoints/mcp_server.py",
     "config/__init__.py", "config/.env.example", "config/settings.yaml", "config/visual_config.yaml",

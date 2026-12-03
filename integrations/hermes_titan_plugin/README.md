@@ -30,7 +30,7 @@ The connection command prepares the runtime, opens provider setup, configures th
 profile's local `titan-memory` MCP server and grants this plugin permission to
 call it. Use `hermes titan-connect` if you already configured your providers.
 On first run, Titan fetches the source at the exact commit Hermes installed,
-then installs the versions in `requirements.lock.txt` from PyPI into a private
+then installs the pinned, hash-checked wheels in `requirements.lock.txt` into a private
 environment under `~/.titan/plugin-runtimes/hermes`. Later launches reuse that
 environment. Restart the chat or gateway when setup finishes. OpenCode Go
 extraction needs a credential and the default

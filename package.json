@@ -32,6 +32,7 @@
     "README.md",
     "LICENSE",
     "requirements.txt",
+    "requirements.lock.txt",
     "package.json",
     "app/**/*.py",
     "app/graph/ui/",

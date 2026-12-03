@@ -27,7 +27,6 @@ const runtimePaths = [
   'integrations/codex_titan_plugin',
   'integrations/hermes_titan_plugin/__init__.py',
   'integrations/hermes_titan_plugin/titan_runtime.py',
-  'integrations/hermes_titan_plugin/requirements.lock.txt',
   'integrations/hermes_titan_plugin/plugin.yaml',
   'integrations/hermes_titan_plugin/README.md',
   'integrations/opencode_titan_plugin/package.json',
@@ -41,6 +40,7 @@ const runtimePaths = [
   'tools/opencode/__init__.py',
   'tools/opencode/install_plugin.py',
   'requirements.txt',
+  'requirements.lock.txt',
   'LICENSE',
 ];
 const ignoredNames = new Set([

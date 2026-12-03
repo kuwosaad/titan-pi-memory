@@ -89,7 +89,7 @@ def build_pattern_graph(*, limit: int = DEFAULT_PATTERN_GRAPH_LIMIT) -> str:
 <head>
   <meta charset=\"utf-8\" />
   <title>{escape(title)}</title>
-  <script src=\"https://unpkg.com/3d-force-graph\"></script>
+  <script src=\"/pattern-graph/assets/3d-force-graph.min.js\"></script>
   <style>
     html, body {{ margin: 0; width: 100%; height: 100%; background: #080b10; color: #e5e7eb; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; overflow: hidden; }}
     #graph {{ width: 100vw; height: 100vh; }}
