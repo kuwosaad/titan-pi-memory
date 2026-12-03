@@ -44,6 +44,84 @@ def _original_texts(value):
             yield from _original_texts(child)
 
 
+def _grounded_scene(scene: dict) -> dict:
+    """Use message and tool projections only when their source events support them."""
+    raw = scene.get("raw_events") or []
+    if not raw:
+        return scene
+    from app.save_pipeline.pipeline import (
+        _build_event_prompt, _scene_message_projection, _summarize_tool_event,
+        _trace_packet_tool_calls,
+    )
+
+    raw_by_id = {str(event.get("event_id") or ""): event for event in raw if isinstance(event, dict)}
+    has_source_text = any(any(_original_texts(event.get("payload") or {}))
+                          for event in raw_by_id.values())
+    roles = {str(message.get("message_id")): str(message.get("role"))
+             for message in scene.get("messages") or [] if isinstance(message, dict)
+             and message.get("message_id") and message.get("role") in {"user", "assistant"}}
+    projected = _scene_message_projection(raw, {}, role_by_message_id=roles)
+    trace = next((event for event in raw if isinstance(event, dict)
+                  and event.get("event_type") == "trace_packet"
+                  and str(event.get("event_id") or "") == str(scene.get("anchor_event_id") or "")), None)
+    if trace is None:
+        trace = next((event for event in raw if isinstance(event, dict)
+                      and event.get("event_type") == "trace_packet"), None)
+    if trace:
+        prompt = _build_event_prompt(trace)
+        if prompt:
+            projected.extend(_scene_message_projection(raw, prompt, role_by_message_id=roles))
+    projected_by_id = {}
+    for message in projected:
+        if message.event_id:
+            projected_by_id.setdefault(str(message.event_id), set()).add((message.role, message.content))
+
+    messages = []
+    for message in scene.get("messages") or []:
+        if not isinstance(message, dict):
+            continue
+        event_id = str(message.get("event_id") or "")
+        event = raw_by_id.get(event_id)
+        if event is None:
+            # Partial legacy scenes may contain a message without its event.
+            if not has_source_text and scene.get("evidence_status", "partial") == "partial":
+                messages.append(message)
+            continue
+        expected = projected_by_id.get(event_id)
+        pair = (str(message.get("role") or ""), str(message.get("content") or ""))
+        if expected:
+            if pair in expected:
+                messages.append(message)
+            continue
+        source_text = list(_original_texts(event.get("payload") or {}))
+        if (not source_text and scene.get("evidence_status", "partial") == "partial") or any(
+            pair[1] and pair[1] in text for text in source_text
+        ):
+            messages.append(message)
+
+    tools = []
+    for tool in scene.get("tool_calls") or []:
+        if not isinstance(tool, dict):
+            continue
+        event = raw_by_id.get(str(tool.get("event_id") or ""))
+        if event is None:
+            if not has_source_text and scene.get("evidence_status", "partial") == "partial":
+                tools.append(tool)
+            continue
+        source_text = list(_original_texts(event.get("payload") or {}))
+        candidates = _trace_packet_tool_calls(event) if event.get("event_type") == "trace_packet" else []
+        summary = _summarize_tool_event(event)
+        if summary:
+            candidates.append(summary)
+        if (not source_text and scene.get("evidence_status", "partial") == "partial") or any(all(str(tool.get(key) or "") == str(candidate.get(key) or "")
+                                      for key in ("name", "summary", "excerpt")) for candidate in candidates):
+            tools.append(tool)
+            continue
+        if all(not tool.get(key) or any(str(tool[key]) in text for text in source_text)
+               for key in ("name", "summary", "excerpt")):
+            tools.append(tool)
+    return {**scene, "messages": messages, "tool_calls": tools}
+
 def _scene_quote_matches(quote: str, role: str, scene: dict) -> bool:
     if not quote:
         return True
@@ -76,14 +154,19 @@ def _check(result: dict, memory: dict, scene: dict | None, *, legacy: bool) -> N
               for event in scene.get(key, []) if isinstance(event, dict) and event.get("event_id")}
     if any(str(event_id) not in events for event_id in memory.get("source_event_ids", [])):
         result["failures"].append({"id": memory_id, "reason": "ungrounded_event"})
+    grounded_scene = _grounded_scene(scene)
     provenance = memory.get("provenance") or {}
     for role in ("user", "assistant"):
         quote = str(provenance.get(role) or "")
         if quote and (quote not in str(scene.get(f"extraction_{role}_text") or "")
-                      or not _scene_quote_matches(quote, role, scene)):
+                      or not _scene_quote_matches(quote, role, grounded_scene)):
             result["failures"].append({"id": memory_id, "reason": "ungrounded_quote"})
     quote = str(memory.get("correction_evidence") or "")
-    evidence = list(_original_texts({key: scene.get(key) or [] for key in ("messages", "tool_calls", "raw_events")}))
+    evidence = [str(message.get("content") or "") for message in grounded_scene.get("messages") or []]
+    evidence.extend(_original_texts(grounded_scene.get("tool_calls") or []))
+    for event in grounded_scene.get("raw_events") or []:
+        if isinstance(event, dict):
+            evidence.extend(_original_texts(event.get("payload") or {}))
     if quote and not any(quote in text for text in evidence):
         result["failures"].append({"id": memory_id, "reason": "ungrounded_quote"})
 

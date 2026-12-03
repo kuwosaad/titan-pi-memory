@@ -55,6 +55,7 @@ CLAUDE_MARKETPLACE_DIR = Path.home() / ".titan" / "claude-marketplace"
 CLAUDE_MARKETPLACE_PATH = CLAUDE_MARKETPLACE_DIR / ".claude-plugin" / "marketplace.json"
 DEFAULT_GRAPH_PORT = 8010
 _explicit_titan_home = os.getenv("TITAN_HOME")
+_explicit_titan_base_dir = os.getenv("TITAN_BASE_DIR")
 _default_home = Path.home() / ".titan"
 TITAN_HOME = Path(_explicit_titan_home or str(_default_home)).expanduser()
 os.environ.setdefault("TITAN_BASE_DIR", str(TITAN_HOME))
@@ -3413,23 +3414,55 @@ def run_verify(args: argparse.Namespace) -> int:
     from app.storage.verify import verify_store
     from app.runtime.context import RuntimeContext
 
+    active_home = TITAN_HOME.resolve()
+    active_name = os.getenv("TITAN_AGENT_NAME", "").strip()
+    is_agent_home = active_home.parent.name == "agents"
+    shared_home = active_home.parent.parent if is_agent_home else active_home
+
     if args.all:
-        agents_dir = TITAN_HOME / "agents"
-        homes = [("shared", TITAN_HOME)]
+        homes = [("shared", shared_home, False)]
+        agents_dir = shared_home / "agents"
         if agents_dir.is_dir():
-            homes.extend((p.name, p) for p in sorted(agents_dir.iterdir()) if p.is_dir())
+            homes.extend((p.name, p, False) for p in sorted(agents_dir.iterdir()) if p.is_dir())
+        # An explicit DB path belongs to the current runtime, not every agent.
+        if os.getenv("TITAN_MEMORY_DB_PATH") or (_explicit_titan_base_dir and
+                                                  Path(_explicit_titan_base_dir).expanduser().resolve() != active_home):
+            homes.append((active_name or "current", active_home, True))
+    elif args.agent:
+        name = _normalize_agent_name(args.agent)
+        active_match = (is_agent_home and active_home.name == name) or (
+            bool(_explicit_titan_home) and not is_agent_home and active_name == name
+            and not (active_home / "agents").is_dir()
+        )
+        homes = [(name, active_home if active_match else shared_home / "agents" / name, active_match)]
     else:
-        name = _normalize_agent_name(args.agent or DEFAULT_AGENT_NAME)
-        homes = [(name, resolve_agent_titan_home(name))]
+        has_active_override = bool(
+            os.getenv("TITAN_MEMORY_DB_PATH") or is_agent_home
+            or (_explicit_titan_base_dir and Path(_explicit_titan_base_dir).expanduser().resolve() != shared_home)
+            or (_explicit_titan_home and not (active_home / "agents").is_dir())
+        )
+        homes = ([(active_name or DEFAULT_AGENT_NAME, active_home, True)] if has_active_override
+                 else [(DEFAULT_AGENT_NAME, shared_home / "agents" / DEFAULT_AGENT_NAME, False)])
+
     results = []
-    for name, home in homes:
-        env = {**os.environ, "TITAN_HOME": str(home), "TITAN_BASE_DIR": str(home), "TITAN_AGENT_NAME": name}
+    seen_paths = set()
+    for name, home, use_active_overrides in homes:
+        base_dir = _explicit_titan_base_dir if use_active_overrides and _explicit_titan_base_dir else str(home)
+        env = {**os.environ, "TITAN_HOME": str(home), "TITAN_BASE_DIR": base_dir, "TITAN_AGENT_NAME": name}
+        if not use_active_overrides:
+            env.pop("TITAN_MEMORY_DB_PATH", None)
         context = RuntimeContext.from_environment(environ=env)
-        path = (context.base_dir / "out" / "memories" / "memories.json"
-                if context.memory_backend == "json" else context.memory_db_path)
-        if args.all and not path.is_file():
-            continue
-        results.append({"agent": name, **verify_store(path)})
+        json_path = context.base_dir / "out" / "memories" / "memories.json"
+        paths = [path for path in (context.memory_db_path, json_path) if path.is_file()]
+        if not paths:
+            paths = [json_path if context.memory_backend == "json" else context.memory_db_path]
+        for path in paths:
+            if args.all and not path.is_file():
+                continue
+            if path.resolve() in seen_paths:
+                continue
+            seen_paths.add(path.resolve())
+            results.append({"agent": name, **verify_store(path)})
     if not results:
         if args.json_output:
             print(json.dumps({"stores": [], "error": "no memory stores found"}))

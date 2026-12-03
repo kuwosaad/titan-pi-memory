@@ -911,10 +911,10 @@ class SqliteMemoryRepository:
         return [self._row_to_memory(row, decode_embedding=True) for row in rows]
 
     def get_memory_count(self, session_id: Optional[str] = None) -> int:
-        where = ""
+        where = "WHERE " + self._grounded_clause()
         params: List[Any] = []
         if session_id:
-            where = "WHERE session_id = ?"
+            where += " AND session_id = ?"
             params.append(session_id)
         query = f"SELECT COUNT(*) AS c FROM memories {where}"
         with self._lock, self._connect() as conn:
@@ -922,7 +922,7 @@ class SqliteMemoryRepository:
         return int(row["c"] if row else 0)
 
     def list_memory_session_ids(self, limit: int = 100) -> List[str]:
-        query = "SELECT DISTINCT session_id FROM memories ORDER BY ts DESC LIMIT ?"
+        query = "SELECT DISTINCT session_id FROM memories WHERE " + self._grounded_clause() + " ORDER BY ts DESC LIMIT ?"
         with self._lock, self._connect() as conn:
             rows = conn.execute(query, (int(limit),)).fetchall()
         return [row["session_id"] for row in rows if row["session_id"]]

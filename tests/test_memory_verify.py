@@ -71,7 +71,7 @@ def test_legacy_migration_is_once_and_cli_readonly(tmp_path):
     SqliteMemoryRepository(path)
     assert verify_store(path)["failures"][0]["reason"] == "orphan"
     before = path.read_bytes()
-    env = {**os.environ, "TITAN_HOME": str(home)}
+    env = {**os.environ, "TITAN_HOME": str(home), "TITAN_BASE_DIR": str(home)}
     result = subprocess.run([sys.executable, "-m", "tools.cli.titan", "verify", "--json"],
                             cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True, text=True)
     assert result.returncode == 1, result.stderr
@@ -276,3 +276,138 @@ def test_verify_without_wal_does_not_create_sidecars(tmp_path):
     assert not wal.exists() and not shm.exists()
     assert verify_store(path)["failures"] == []
     assert not wal.exists() and not shm.exists()
+
+
+def test_cli_resolves_namespaces_independently_of_active_custom_db(tmp_path):
+    home = tmp_path / "shared"
+    shared = home / "out/memories/memory_store.db"
+    codex = home / "agents/codex/out/memories/memory_store.db"
+    pi_json = home / "agents/pi/out/memories/memories.json"
+    custom = tmp_path / "custom.db"
+    for path in (shared, codex, custom):
+        SqliteMemoryRepository(path)
+    pi_json.parent.mkdir(parents=True)
+    pi_json.write_text("[]")
+    env = {**os.environ, "TITAN_HOME": str(home), "TITAN_BASE_DIR": str(home),
+           "TITAN_MEMORY_DB_PATH": str(custom)}
+    env.pop("TITAN_AGENT_NAME", None)
+
+    def run(*args):
+        result = subprocess.run([sys.executable, "-m", "tools.cli.titan", "verify", *args, "--json"],
+                                cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr + result.stdout
+        return json.loads(result.stdout)["stores"]
+
+    stores = run("--all")
+    assert {Path(item["path"]) for item in stores} == {shared, codex, pi_json, custom}
+    assert len(stores) == 4
+    assert [Path(item["path"]) for item in run("--agent", "codex")] == [codex]
+    assert [Path(item["path"]) for item in run("--agent", "pi")] == [pi_json]
+    env["TITAN_HOME"] = str(home / "agents/codex")
+    env["TITAN_BASE_DIR"] = env["TITAN_HOME"]
+    env["TITAN_AGENT_NAME"] = "codex"
+    assert [Path(item["path"]) for item in run("--agent", "codex")] == [custom]
+    assert [Path(item["path"]) for item in run("--agent", "pi")] == [pi_json]
+    assert {Path(item["path"]) for item in run("--all")} == {shared, codex, pi_json, custom}
+
+
+def test_sqlite_counts_exclude_orphans_like_json(tmp_path):
+    from app.storage.memories import JsonMemoryRepository
+    sqlite_path = tmp_path / "store.db"
+    repo = SqliteMemoryRepository(sqlite_path)
+    SqliteSceneRepository(sqlite_path).append_scenes([scene()])
+    good = memory(id="good:0", session_id="good-session")
+    bad = memory(id="bad:0", session_id="bad-session", text="Different fact")
+    repo.append_memories([good, bad])
+    with sqlite3.connect(sqlite_path) as db:
+        db.execute("UPDATE memories SET scene_id='missing' WHERE id='bad:0'")
+    bad["scene_id"] = "missing"
+    (tmp_path / "memories.json").write_text(json.dumps([good, bad]))
+    (tmp_path / "scenes.json").write_text(json.dumps([scene()]))
+    json_repo = JsonMemoryRepository(tmp_path / "memories.json")
+    assert repo.get_memory_count() == json_repo.get_memory_count() == 1
+    assert repo.get_memory_count("bad-session") == json_repo.get_memory_count("bad-session") == 0
+    assert repo.list_memory_session_ids() == json_repo.list_memory_session_ids() == ["good-session"]
+
+
+def test_quote_must_match_raw_message_not_altered_projection(tmp_path):
+    path = tmp_path / "store.db"
+    repo = SqliteMemoryRepository(path)
+    evidence = scene()
+    evidence["raw_events"] = [{"event_id": "event", "event_type": "user_message",
+                               "seq": 1, "payload": {"content": "Original evidence"}}]
+    SqliteSceneRepository(path).append_scenes([evidence])
+    repo.append_memories([memory()])
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE memories SET provenance_user='forged', correction_evidence='forged'")
+        db.execute("UPDATE scenes SET extraction_user_text='forged', messages_json=?",
+                   (json.dumps([{"role": "user", "content": "forged", "event_id": "event"}]),))
+    failures = verify_store(path)["failures"]
+    assert failures and all(item["reason"] == "ungrounded_quote" for item in failures)
+
+
+def test_verify_reconstructs_real_trace_packet_prompt(tmp_path):
+    from app.save_pipeline.pipeline import _build_event_prompt, _build_scene_candidate
+
+    event = {"session_id": "session", "event_id": "trace", "event_type": "trace_packet", "seq": 1,
+             "ts": "2026-01-01T00:00:00Z", "payload": {"goal": "Use SQLite", "outcome": "Set up SQLite", "tool_calls": []}}
+    prompt = _build_event_prompt(event)
+    evidence = _build_scene_candidate(event, 1, prompt)
+    path = tmp_path / "store.db"
+    repo = SqliteMemoryRepository(path)
+    SqliteSceneRepository(path).append_scenes([evidence.model_dump()])
+    record = create_memory_record("session", 1, 0, "SQLite setup", evidence.extraction_user_text,
+                                  evidence.extraction_assistant_text, scene_id=evidence.scene_id,
+                                  source_event_ids=["trace"])
+    repo.append_memories([record])
+    assert verify_store(path)["failures"] == []
+
+
+def test_old_partial_scene_without_raw_text_keeps_message_evidence(tmp_path):
+    path = tmp_path / "store.db"
+    repo = SqliteMemoryRepository(path)
+    evidence = scene()
+    evidence["raw_events"] = [{"event_id": "event"}]
+    SqliteSceneRepository(path).append_scenes([evidence])
+    repo.append_memories([memory()])
+    assert verify_store(path)["failures"] == []
+
+
+def test_forged_message_with_unknown_event_cannot_bypass_raw_evidence(tmp_path):
+    path = tmp_path / "store.db"
+    repo = SqliteMemoryRepository(path)
+    evidence = scene()
+    evidence["raw_events"] = [{"event_id": "event", "event_type": "user_message",
+                               "seq": 1, "payload": {"content": "Original evidence"}}]
+    evidence["messages"] = [{"role": "user", "event_id": "invented", "content": "forged"}]
+    evidence["extraction_user_text"] = "forged"
+    SqliteSceneRepository(path).append_scenes([evidence])
+    record = memory()
+    record["provenance"]["user"] = "forged"
+    repo.append_memories([record])
+    assert any(item["reason"] == "ungrounded_quote" for item in verify_store(path)["failures"])
+
+
+def test_cli_no_flags_uses_default_agent_or_explicit_active_base(tmp_path):
+    home = tmp_path / "user"
+    shared = home / ".titan/out/memories/memory_store.db"
+    opencode = home / ".titan/agents/opencode/out/memories/memory_store.db"
+    custom_base = tmp_path / "active"
+    custom = custom_base / "out/memories/memory_store.db"
+    for path in (shared, opencode, custom):
+        SqliteMemoryRepository(path)
+    env = {key: value for key, value in os.environ.items() if not key.startswith("TITAN_")}
+    env["HOME"] = str(home)
+
+    def run():
+        result = subprocess.run([sys.executable, "-m", "tools.cli.titan", "verify", "--json"],
+                                cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr + result.stdout
+        return [Path(item["path"]) for item in json.loads(result.stdout)["stores"]]
+
+    assert run() == [opencode]
+    env["TITAN_HOME"] = str(home / ".titan")
+    env["TITAN_BASE_DIR"] = env["TITAN_HOME"]
+    assert run() == [opencode]
+    env["TITAN_BASE_DIR"] = str(custom_base)
+    assert run() == [custom]

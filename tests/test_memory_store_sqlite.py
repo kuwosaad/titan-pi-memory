@@ -365,7 +365,9 @@ class MemoryStoreSqliteTests(unittest.TestCase):
             self.assertEqual(first["skipped"], 0)
             self.assertEqual(second["inserted"], 0)
             self.assertEqual(second["updated"], 2)
-            self.assertEqual(repo.get_memory_count(), 2)
+            self.assertEqual(repo.get_memory_count(), 0)
+            with sqlite_connection(sqlite_file, read_only=True) as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM memories WHERE verification_status='legacy_unprovable'").fetchone()[0], 2)
 
 
 if __name__ == "__main__":
