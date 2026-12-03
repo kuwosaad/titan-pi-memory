@@ -46,7 +46,8 @@ _RULES = tuple((name, _compile(pattern, flags)) for name, pattern, flags in (
     ("credential", r'''(\b(?:[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|client[_-]?key|private[_-]?key|token|secret|password|passphrase|credential|pwd)[A-Za-z0-9_-]*)["']?\s*(?:[:=]|\bis\b)\s*)(?!["']?\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s"'`,;}{\[\]]+)''', re.I),
 ))
 _TOKEN = re.compile(r"(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]{20,}(?![A-Za-z0-9_+/=-])")
-_CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
+# Digit runs inside identifiers (such as UUIDs) are not card numbers.
+_CARD = re.compile(r"(?<![0-9A-Za-z-])(?:[0-9][ -]?){13,19}(?![0-9A-Za-z])")
 _HASH_CONTEXT = _compile(r"\b(?:commit|sha(?:1|256|384|512)?|hash|checksum|digest|integrity)\b", re.I)
 _SECRET_CONTEXT = re.compile(r"(?:token|secret|password|api[_-]?key|credential)", re.I)
 _PROSE_VALUE = re.compile(r"^(?:important|required|necessary|needed|missing|unknown|known|correct|wrong|valid|invalid|secure|strong|weak|safe|unsafe|enabled|disabled|stored|set|empty|optional|public|private|protected|available|unavailable|configured|provided|supplied|managed|defined|saved|used|generated|expired|rotated|compromised|encrypted|hidden|exposed|not)$", re.I)

@@ -18,7 +18,7 @@ const rules: Array<[string, RegExp]> = [["private_key", new RegExp("-----BEGIN [
   ["authorization", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:Bearer|bearer|BEARER|Basic|BASIC)\\s+(?:(?=[A-Za-z0-9._~+/=-]*(?:[0-9+/=]|[a-z][A-Z]))[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{16,})", "g")],
   ["credential", new RegExp("((?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|client[_-]?key|private[_-]?key|token|secret|password|passphrase|credential|pwd)[A-Za-z0-9_-]*)[\"']?\\s*(?:[:=]|(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))is(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_])))\\s*)(?![\"']?\\[redacted\\])(\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"'`,;}{\\[\\]]+)", "gi")]]
 const token = new RegExp("(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]{20,}(?![A-Za-z0-9_+/=-])", "g")
-const card = new RegExp("(?<!\\d)(?:\\d[ -]?){13,19}(?!\\d)", "g")
+const card = new RegExp("(?<![0-9A-Za-z-])(?:[0-9][ -]?){13,19}(?![0-9A-Za-z])", "g")
 const hashContext = new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:commit|sha(?:1|256|384|512)?|hash|checksum|digest|integrity)(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "i")
 const sensitive = new RegExp("(?:token|secret|password|api[_-]?key|(?:^|[_-])auth(?:[_-]|$)|authorization|cookie|credential|private[_-]?key|access[_-]?key|client[_-]?key)", "i")
 const metric = new RegExp("^(?:(?:(?:input|output|prompt|completion|total|max|min|cached|reasoning)[_-]?)?tokens(?:[_-]?(?:used|count|usage|limit|remaining|total))?|tokens?[_-]?(?:count|usage|limit|used|remaining))$", "i")
