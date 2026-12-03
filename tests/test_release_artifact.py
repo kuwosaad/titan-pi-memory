@@ -54,7 +54,7 @@ def prepare_candidate(state: Path) -> Path:
     for relative in (
         "config/__init__.py", "config/.env.example", "config/embedding_models.yaml", "config/extraction_models.yaml",
         "config/settings.yaml", "config/visual_config.yaml", "tools/__init__.py",
-        "tools/opencode/__init__.py", "tools/opencode/install_plugin.py", "requirements.txt",
+        "tools/opencode/__init__.py", "tools/opencode/install_plugin.py", "requirements.txt", "requirements.lock.txt",
         "LICENSE", "package.json", "scripts/package_gate.py", "scripts/verify_packed_artifact.py",
     ):
         target = candidate / relative

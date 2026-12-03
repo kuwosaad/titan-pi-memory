@@ -16,7 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 PI_REQUIRED_PAYLOADS = (
-    "README.md", "LICENSE", "requirements.txt", "package.json",
+    "README.md", "LICENSE", "requirements.txt", "requirements.lock.txt", "package.json",
+    "app/graph/ui/vendor/3d-force-graph.min.js", "app/graph/ui/vendor/3d-force-graph.LICENSE",
     "app/api/routes.py", "app/graph/cortex_analysis.py", "app/graph/corpus_analysis.py",
     "app/graph/ui/client.js", "app/graph/ui/styles.css", "app/graph/ui/template.html",
     "app/patterns/memory.py", "app/runtime/context.py",

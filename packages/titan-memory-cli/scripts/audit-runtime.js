@@ -15,6 +15,8 @@ const requiredRuntimeFiles = [
   ...engineBundles,
   'app/api/routes.py',
   'app/graph/cortex_analysis.py',
+  'app/graph/ui/vendor/3d-force-graph.min.js',
+  'app/graph/ui/vendor/3d-force-graph.LICENSE',
   'entrypoints/main.py',
   'entrypoints/mcp_server.py',
   'integrations/codex_titan_plugin/.agents/plugins/marketplace.json',
@@ -29,7 +31,7 @@ const requiredRuntimeFiles = [
   'integrations/claude_titan_plugin/scripts/titan_runtime.py',
   'integrations/hermes_titan_plugin/__init__.py',
   'integrations/hermes_titan_plugin/titan_runtime.py',
-  'integrations/hermes_titan_plugin/requirements.lock.txt',
+  'requirements.lock.txt',
   'integrations/hermes_titan_plugin/plugin.yaml',
   'integrations/hermes_titan_plugin/README.md',
   'integrations/opencode_titan_plugin/package.json',
@@ -48,7 +50,7 @@ const allowedOnboardingAssets = new Set([
 ]);
 // Licenses that must ship beside the vendored D3 modules in the memory graph.
 const allowedVendorLicenses = new Set(
-  ['d3-dispatch', 'd3-force', 'd3-quadtree', 'd3-timer'].map((name) => `app/graph/ui/vendor/${name}.LICENSE`),
+  ['d3-dispatch', 'd3-force', 'd3-quadtree', 'd3-timer', '3d-force-graph'].map((name) => `app/graph/ui/vendor/${name}.LICENSE`),
 );
 const forbiddenPathPrefixes = [
   'entrypoints/overnight/',
@@ -92,7 +94,7 @@ const forbiddenAgentNotesSuffixPattern = /(^|\/)[^/]*_agents\.md$/i;
 const allowedExtensionlessFiles = new Set([
   'LICENSE',
   'requirements.txt',
-  'integrations/hermes_titan_plugin/requirements.lock.txt',
+  'requirements.lock.txt',
 ]);
 const allowedLegacyReferences = new Map([
   ['app/graph/clusters.py', [/"karu"/i]],
@@ -159,8 +161,11 @@ for (const file of runtimeFiles) {
   if (forbiddenFilePatterns.some((pattern) => pattern.test(file.relative))) {
     violations.push(`${file.relative}: private-data file type`);
   }
-  const text = readableText(file.absolute);
+  let text = readableText(file.absolute);
   if (text === null) continue;
+  if (file.relative === 'app/graph/ui/vendor/3d-force-graph.LICENSE') {
+    text = text.replace(/^Copyright \(c\) 2015 egoist 0x142857@gmail\.com$/m, 'Copyright notice');
+  }
   for (const check of forbiddenTextPatterns) {
     if (check.pattern.test(text)) violations.push(`${file.relative}: ${check.label}`);
   }

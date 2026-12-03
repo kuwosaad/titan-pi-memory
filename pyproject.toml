@@ -103,7 +103,7 @@ config = [
   "scripts/titan-grok",
   "skills/*/SKILL.md",
 ]
-"integrations.hermes_titan_plugin" = ["README.md", "plugin.yaml", "requirements.lock.txt"]
+"integrations.hermes_titan_plugin" = ["README.md", "plugin.yaml"]
 "integrations.opencode_titan_plugin" = [
   "package.json",
   "dist/server.js",
@@ -111,3 +111,7 @@ config = [
   "scripts/titan_engine.zip",
   "skills/*/SKILL.md",
 ]
+
+[tool.uv]
+# cryptography 49+ ships no Intel macOS wheels; installs use --only-binary.
+constraint-dependencies = ["cryptography<49"]

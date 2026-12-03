@@ -1,4 +1,5 @@
 from html import escape as html_escape
+from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
@@ -8,7 +9,7 @@ import time as _time
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 from app.save_pipeline.pipeline import (
     get_scene_context,
@@ -160,6 +161,12 @@ def graph_memory(source_agent: str, memory_id: str) -> JSONResponse:
         status = {"invalid_input": 400, "not_found": 404}.get(exc.code, 503)
         raise HTTPException(status_code=status, detail=exc.message) from exc
     return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/pattern-graph/assets/3d-force-graph.min.js", include_in_schema=False)
+def pattern_graph_script() -> FileResponse:
+    script = Path(__file__).resolve().parents[1] / "graph" / "ui" / "vendor" / "3d-force-graph.min.js"
+    return FileResponse(script, media_type="text/javascript")
 
 
 @router.get("/pattern-graph")

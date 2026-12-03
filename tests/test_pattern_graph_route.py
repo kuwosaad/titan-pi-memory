@@ -20,6 +20,12 @@ class PatternGraphRouteTests(unittest.TestCase):
         self.assertEqual(response.text, expected_html)
         mock_build_graph.assert_called_once_with(limit=25)
 
+    def test_pattern_graph_serves_vendored_script(self):
+        response = client.get("/pattern-graph/assets/3d-force-graph.min.js")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"].split(";")[0], "text/javascript")
+        self.assertIn(b"Version 1.80.3 3d-force-graph", response.content[:100])
+
     def test_patterns_graph_api_route_is_not_captured_as_pattern_id(self):
         payload = {"nodes": [], "links": [], "count": 0, "edge_count": 0}
         with patch("app.api.routes.build_pattern_graph_data", return_value=payload) as mock_graph_data, patch(
