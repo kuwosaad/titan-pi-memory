@@ -1,0 +1,115 @@
+name: Publish npm package
+
+on:
+  push:
+    tags:
+      - 'titan-pi-memory-v*'
+      - 'titan-memory-cli-v*'
+
+permissions: {}
+
+jobs:
+  package:
+    if: github.repository == 'kuwosaad/titan-pi-memory'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Validate tag and reviewed source
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git fetch origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor HEAD origin/main
+          case "$RELEASE_TAG" in
+            titan-pi-memory-v*) package_dir=. ; package_name=titan-pi-memory ;;
+            titan-memory-cli-v*) package_dir=packages/titan-memory-cli ; package_name=titan-memory-cli ;;
+            *) exit 1 ;;
+          esac
+          version="${RELEASE_TAG#"$package_name"-v}"
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          node - "$package_dir/package.json" "$package_name" "$version" <<'NODE'
+          const manifest = require(`${process.cwd()}/${process.argv[2]}`);
+          if (manifest.name !== process.argv[3] || manifest.version !== process.argv[4]) {
+            throw new Error('Release tag does not match package name and version');
+          }
+          NODE
+          printf 'PACKAGE_DIR=%s\nPACKAGE_NAME=%s\n' "$package_dir" "$package_name" >> "$GITHUB_ENV"
+
+      - name: Check release and pack exact tarball
+        id: pack
+        run: |
+          set -euo pipefail
+          python3 tools/release/sync_plugin_runtime.py --check
+          npm --prefix packages/titan-memory-cli run prepack
+          python3 scripts/package_gate.py --source
+          npm --prefix "$PACKAGE_DIR" run prepack
+          mkdir "$RUNNER_TEMP/npm-release"
+          (cd "$PACKAGE_DIR" && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-release")
+          archives=("$RUNNER_TEMP"/npm-release/*.tgz)
+          [[ ${#archives[@]} -eq 1 && -f "${archives[0]}" ]]
+          mv "${archives[0]}" "$RUNNER_TEMP/package.tgz"
+          if [[ "$PACKAGE_NAME" == titan-pi-memory ]]; then
+            python3 tools/release/audit_pi_artifact.py "$RUNNER_TEMP/package.tgz"
+          else
+            python3 scripts/package_gate.py --artifact "$RUNNER_TEMP/package.tgz"
+          fi
+          printf 'sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/package.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload audited tarball
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      id-token: write
+    steps:
+      - name: Download audited tarball
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/npm-release
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Verify and publish tarball with provenance
+        env:
+          EXPECTED_SHA256: ${{ needs.package.outputs.sha256 }}
+        working-directory: ${{ runner.temp }}/npm-release
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          node - <<'NODE'
+          const { createHash } = require('node:crypto');
+          const { readFileSync } = require('node:fs');
+          const actual = createHash('sha256').update(readFileSync('package.tgz')).digest('hex');
+          if (actual !== process.env.EXPECTED_SHA256) throw new Error('Tarball hash mismatch');
+          NODE
+          npm publish ./package.tgz --ignore-scripts --access public --provenance

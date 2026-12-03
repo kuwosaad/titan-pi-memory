@@ -31,11 +31,8 @@ not permission to maintain two runtimes.
 ## Release authority
 
 For the current package checks and release sequences, see
-[`docs/pypi_titan_memory_cli.md`](pypi_titan_memory_cli.md). The npm path
-regenerates the bundled runtime, runs final checks after an explicit
-`--no-git-tag-version` bump, commits exact reviewed metadata, creates an
-annotated scoped tag, pushes the source, and only then publishes from
-`packages/titan-memory-cli/`. The PyPI path builds and publishes the
+[`docs/pypi_titan_memory_cli.md`](pypi_titan_memory_cli.md). The npm path uses reviewed version metadata, package-specific tags, and the
+trusted publishing workflow described there. The PyPI path builds and publishes the
 repository-root `pyproject.toml` distribution separately. Publishing the
 standalone checkout is not part of either flow.
 

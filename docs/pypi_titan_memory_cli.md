@@ -28,50 +28,67 @@ The standalone checkout is compatibility/recovery material. Do not publish it
 or maintain a second hand-written runtime there. Generate a compatibility sync
 only when a real consumer requires one.
 
-### Canonical npm release sequence (documentation only)
+### npm trusted publishing
 
-Run only after release approval. The sequence deliberately generates the
-bundled runtime before testing it, then repeats the generation and final
-artifact checks after the version bump:
+The workflow `.github/workflows/release.yml` publishes only stable versions,
+one package per tag. It checks that the tag matches the package manifest and
+that the tagged commit is on `main`, then builds and audits the exact tarball
+in a job without publishing credentials. A separate approved job verifies its
+hash and publishes it without running package lifecycle scripts, requesting
+npm provenance. It does not publish pull-request or prerelease tags. The two tag
+formats are `titan-pi-memory-vX.Y.Z` and `titan-memory-cli-vX.Y.Z`.
+Publishing a tag starts a real release, so create and push it only after review
+and release approval. Bump the relevant manifest to an unpublished version on
+`main` first. Existing published versions cannot be republished, and the
+existing `titan-memory-cli-v0.2.0` tag does not trigger this new workflow.
 
-```bash
-cd /path/to/titan-pi-memory
-git fetch origin
-git switch main
-git pull --ff-only origin main
-git status --short --branch
-test -z "$(git status --porcelain)"
-git diff --check origin/main...HEAD
+Before the first release:
 
-cd packages/titan-memory-cli
-npm run prepack
-npm test
-npm version X.Y.Z --no-git-tag-version
-npm run prepack
-npm test
-npm pack --dry-run
+1. Merge the reviewed workflow and hardened `opencode.yml` to `main`. Protect
+   `main` and create GitHub tag rules restricting creation, update and deletion
+   of `titan-pi-memory-v*` and `titan-memory-cli-v*` to trusted maintainers.
+   These rules matter because a tag can select the workflow code it runs.
+2. In GitHub repository **Settings → Environments**, create `npm-publish`.
+   Add Saad as a required reviewer, leave self-review enabled if he is the
+   sole maintainer, and disable administrator bypass. Under deployment branches
+   and tags, select **Selected branches and tags** and add tag rules for both
+   patterns above. Save. Review the source and tag before approving each run.
+   Configure this before any release tag is pushed: a workflow can create a
+   missing environment automatically without protection rules.
+3. On [npmjs.com](https://www.npmjs.com/), sign in, open profile picture →
+   **Account → Two-Factor Authentication → Enable 2FA**, confirm the password,
+   choose a method and finish setup. Save the recovery codes somewhere secure
+   apart from the second-factor device. See [npm's 2FA instructions](https://docs.npmjs.com/configuring-two-factor-authentication/).
+4. When ready to make the first release within two days, open each package page, then **Settings**:
+   [titan-pi-memory](https://www.npmjs.com/package/titan-pi-memory) and
+   [titan-memory-cli](https://www.npmjs.com/package/titan-memory-cli).
+   Under **Trusted Publisher**, choose **GitHub Actions** and enter:
+   organization or user `kuwosaad`, repository `titan-pi-memory`, workflow
+   filename `release.yml`, environment `npm-publish`. Select **Allow npm
+   publish**; no dist-tag permission is needed. Save each configuration.
+   The workflow must already exist on GitHub. A configuration expires if its
+   first successful publish does not occur within two days. If it expires,
+   delete it and recreate it. See [npm's trusted publishing guide](https://docs.npmjs.com/trusted-publishers/).
+5. For each package under **Settings → Publishing access**, select **Require
+   two-factor authentication and disallow tokens**, then **Update Package
+   Settings**. Remove obsolete publishing tokens after checking they are not
+   needed elsewhere. Do not add an npm token to this workflow.
 
-cd ../..
-git diff -- packages/titan-memory-cli/package.json
-git add -- packages/titan-memory-cli/package.json
-git diff --cached --check
-git diff --cached -- packages/titan-memory-cli/package.json
-git commit -m "Release titan-memory-cli X.Y.Z"
-git tag -a titan-memory-cli-vX.Y.Z -m "Release titan-memory-cli X.Y.Z"
-git show --stat --oneline HEAD
-git show --stat --oneline titan-memory-cli-vX.Y.Z
-git push origin main --follow-tags
-```
+After approval, create and push the matching tag on the reviewed `main` commit,
+then approve the `npm-publish` environment in GitHub Actions. A successful
+trusted publish from this public repository generates provenance linking the
+publish job to the workflow and source. The attestation does not independently
+prove the separate build job or the checks it performed. Verify the
+published version and its provenance on npm, and install the exact new version
+in a disposable project and run `npm audit signatures`. This workflow cannot
+validate npm settings or prove provenance until an actual release succeeds.
 
-After GitHub shows the reviewed source and annotated scoped tag, publish the
-npm artifact as a separate authorized action:
-
-```bash
-cd /path/to/titan-pi-memory/packages/titan-memory-cli
-npm whoami
-npm publish --access public
-npm view titan-memory-cli version
-```
+The owner-only OpenCode trigger is retained but agent execution is disabled.
+The former action downloaded an unpinned executable and used a mutable cache
+action. Its `opencode github run` command also attempts to write a reaction
+before running, so read-only GitHub permissions are not sufficient. Restoring
+it needs a separately reviewed, pinned integration and an explicit decision
+about its GitHub permissions and access to model-provider credentials.
 
 ### Canonical PyPI path
 
