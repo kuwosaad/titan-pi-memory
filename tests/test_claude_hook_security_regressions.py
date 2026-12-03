@@ -29,6 +29,13 @@ class ClaudeHookSecurityRegressionTests(unittest.TestCase):
                     self.assertEqual(len(resolved.relative_to(root).parts), 2)
             self.assertEqual(hook.resolve_agent_name({"TITAN_AGENT_NAME": "../../outside"}), "outside")
 
+    def test_nested_tool_ids_survive_sanitizing(self):
+        tool_id = "toolu_01Hs6PZ6jLkFzR2XQvYxW8Tn"
+        value = hook.sanitize_value({"payload": {"tool_use_id": tool_id, "api_key": "short-value"}})
+        self.assertEqual(value["payload"]["tool_use_id"], tool_id)
+        self.assertEqual(value["payload"]["api_key"], "[REDACTED]")
+        self.assertEqual(hook.sanitize_value([{"tool_use_id": tool_id}]), [{"tool_use_id": tool_id}])
+
     def test_retention_prunes_only_adapter_fallback_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
