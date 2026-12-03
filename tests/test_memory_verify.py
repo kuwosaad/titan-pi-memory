@@ -411,3 +411,30 @@ def test_cli_no_flags_uses_default_agent_or_explicit_active_base(tmp_path):
     assert run() == [opencode]
     env["TITAN_BASE_DIR"] = str(custom_base)
     assert run() == [custom]
+
+
+def test_codex_recovery_joined_messages_are_grounded_in_raw_events(tmp_path):
+    path = tmp_path / "store.db"
+    repo = SqliteMemoryRepository(path)
+    events = [{"event_id": event_id, "event_type": f"{role}_message", "seq": seq,
+               "payload": {"content": content}}
+              for seq, event_id, role, content in [(1, "u1", "user", "First request"),
+                                                    (2, "u2", "user", "Second request"),
+                                                    (3, "a1", "assistant", "Done")]]
+    evidence = {"scene_id": "s", "session_id": "session", "turn": 1, "kind": "message_exchange",
+                "ts": "2026-01-01T00:00:00Z", "source_event_ids": ["u1", "u2", "a1"],
+                "raw_events": events,
+                "messages": [{"event_id": item["event_id"], "role": item["event_type"].split("_")[0],
+                              "content": item["payload"]["content"]} for item in events],
+                "extraction_user_text": "First request\n\nSecond request", "extraction_assistant_text": "Done"}
+    SqliteSceneRepository(path).append_scenes([evidence])
+    record = create_memory_record("session", 1, 0, "A fact", evidence["extraction_user_text"], "Done",
+                                  scene_id="s", source_event_ids=["u1", "u2", "a1"])
+    repo.append_memories([record])
+    assert verify_store(path)["failures"] == []
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE scenes SET extraction_user_text='First request\n\nFabricated', messages_json=?",
+                   (json.dumps([{**item, "content": "Fabricated"} if item["event_id"] == "u2" else item
+                                for item in evidence["messages"]]),))
+        db.execute("UPDATE memories SET provenance_user='First request\n\nFabricated'")
+    assert any(item["reason"] == "ungrounded_quote" for item in verify_store(path)["failures"])

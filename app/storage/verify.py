@@ -130,6 +130,10 @@ def _scene_quote_matches(quote: str, role: str, scene: dict) -> bool:
                      and (m.get("role") == role or (role == "user" and m.get("role") == "system"))]
     if any(quote in text for text in role_messages):
         return True
+    # Codex recovery stores the ordered, deduplicated user messages joined
+    # with blank lines rather than the labelled extraction projection.
+    if quote in "\n\n".join(dict.fromkeys(role_messages)):
+        return True
     # Scene projections contain labels and tool summaries, not just messages.
     # Reconstruct the exact projection from recorded scene evidence.
     from app.save_pipeline.pipeline import _build_scene_extraction_projection
