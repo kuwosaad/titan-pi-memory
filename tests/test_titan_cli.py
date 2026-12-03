@@ -434,6 +434,9 @@ class TitanCliTests(unittest.TestCase):
             return_value=1,
         ):
             exit_code = run_graph(agent="opencode", session_id="ses_123", open_browser=True, port=8010)
+            machine_token = (Path(os.environ["TITAN_HOME"]) / "runtime" / "http-token").read_text()
+        self.assertNotIn(machine_token, stdout.getvalue())
+        self.assertIn("valid 30 minutes", stdout.getvalue())
         self.assertEqual(exit_code, 0)
         open_mock.assert_called_once_with("http://127.0.0.1:8010/graph?session_id=ses_123&agent=opencode")
         uvicorn_mock.assert_called_once_with("entrypoints.main:app", host="127.0.0.1", port=8010, reload=False)
@@ -502,6 +505,9 @@ class TitanCliTests(unittest.TestCase):
                 "app.storage.sqlite.connect_sqlite", side_effect=capture_connection
             ), patch("uvicorn.run", side_effect=verify_connections_closed) as uvicorn_mock:
                 exit_code = run_pattern_graph(agent="opencode", open_browser=True, port=8010, limit=25)
+                machine_token = (Path(os.environ["TITAN_HOME"]) / "runtime" / "http-token").read_text()
+        self.assertNotIn(machine_token, stdout.getvalue())
+        self.assertIn("valid 30 minutes", stdout.getvalue())
         self.assertEqual(exit_code, 0)
         open_mock.assert_called_once_with("http://127.0.0.1:8010/pattern-graph?limit=25")
         uvicorn_mock.assert_called_once_with("entrypoints.main:app", host="127.0.0.1", port=8010, reload=False)

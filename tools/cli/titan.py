@@ -645,9 +645,9 @@ def run_graph(
         print(f"[titan] Sessions: {preview}")
     if used_fallback_port:
         print(f"[titan] Port {port} is busy. Using {selected_port} instead.")
-    from app.api.security import http_token
+    from app.api.security import browser_token, http_token
     print(f"[titan] Graph URL: {url}")
-    print(f"[titan] Browser sign-in: username titan, password {http_token(agent_home)}")
+    print(f"[titan] Browser sign-in (valid 30 minutes): username titan, password {browser_token(http_token(agent_home))}")
     if session_id:
         print(f"[titan] Viewing session: {session_id}")
     if open_browser:
@@ -693,9 +693,9 @@ def run_pattern_graph(
     print(f"[titan] Patterns: {accepted_count} accepted, {candidate_count} candidate")
     if used_fallback_port:
         print(f"[titan] Port {port} is busy. Using {selected_port} instead.")
-    from app.api.security import http_token
+    from app.api.security import browser_token, http_token
     print(f"[titan] Pattern graph URL: {url}")
-    print(f"[titan] Browser sign-in: username titan, password {http_token(agent_home)}")
+    print(f"[titan] Browser sign-in (valid 30 minutes): username titan, password {browser_token(http_token(agent_home))}")
     if open_browser:
         webbrowser.open(url)
 

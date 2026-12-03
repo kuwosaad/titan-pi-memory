@@ -4,9 +4,11 @@ from __future__ import annotations
 import base64
 import binascii
 import hmac
+import hashlib
 import os
 import secrets
 import tempfile
+import time
 import stat
 import urllib.request
 from pathlib import Path
@@ -92,20 +94,50 @@ def local_headers_ok(scope: dict) -> bool:
     return not origins or origins[0].lower() == b"http://" + hosts[0].lower()
 
 
+GRAPH_BROWSER_TTL_SECONDS = 30 * 60
+GRAPH_BROWSER_PATHS = frozenset({
+    "/graph", "/api/graph/memory", "/pattern-graph",
+    "/pattern-graph/assets/3d-force-graph.min.js",
+})
+
+
+def browser_token(token: str, *, now: float | None = None) -> str:
+    """Mint a short-lived graph-only credential without persisting it."""
+    expiry = int(time.time() if now is None else now) + GRAPH_BROWSER_TTL_SECONDS
+    message = f"titan-graph-browser:{expiry}".encode("ascii")
+    signature = hmac.new(token.encode("ascii"), message, hashlib.sha256).hexdigest()
+    return f"{expiry}.{signature}"
+
+
 def token_matches(headers: list, token: str) -> bool:
     values = [value for key, value in headers if key.lower() == b"x-titan-token"]
     auth = [value for key, value in headers if key.lower() == b"authorization"]
-    if len(values) > 1 or len(auth) > 1 or (values and auth):
+    return len(values) == 1 and not auth and hmac.compare_digest(values[0], token.encode("ascii"))
+
+
+def browser_token_matches(scope: dict, token: str, *, now: float | None = None) -> bool:
+    if scope.get("method") != "GET" or scope.get("path") not in GRAPH_BROWSER_PATHS:
         return False
-    candidate = values[0] if len(values) == 1 else b""
-    if not values and len(auth) == 1 and auth[0].startswith(b"Basic "):
-        try:
-            username, candidate = base64.b64decode(auth[0][6:], validate=True).split(b":", 1)
-            if username != b"titan":
-                candidate = b""
-        except (ValueError, binascii.Error):
-            candidate = b""
-    return hmac.compare_digest(candidate, token.encode("ascii"))
+    headers = scope.get("headers", [])
+    auth = [value for key, value in headers if key.lower() == b"authorization"]
+    if len(auth) != 1 or any(key.lower() == b"x-titan-token" for key, _ in headers):
+        return False
+    if not auth[0].startswith(b"Basic "):
+        return False
+    try:
+        username, candidate = base64.b64decode(auth[0][6:], validate=True).split(b":", 1)
+        expiry_raw, signature = candidate.split(b".", 1)
+        if username != b"titan" or len(expiry_raw) > 12 or not expiry_raw.isdigit():
+            return False
+        expiry = int(expiry_raw)
+        current = time.time() if now is None else now
+        if expiry <= current or expiry > current + GRAPH_BROWSER_TTL_SECONDS:
+            return False
+        message = b"titan-graph-browser:" + expiry_raw
+        expected = hmac.new(token.encode("ascii"), message, hashlib.sha256).hexdigest().encode("ascii")
+        return hmac.compare_digest(signature, expected)
+    except (ValueError, binascii.Error):
+        return False
 
 
 class LocalHTTPGuard:
@@ -124,7 +156,7 @@ class LocalHTTPGuard:
         except (OSError, RuntimeError):
             await JSONResponse({"error": "token unavailable"}, status_code=503)(scope, receive, send)
             return
-        if not token_matches(scope.get("headers", []), token):
+        if not (token_matches(scope.get("headers", []), token) or browser_token_matches(scope, token)):
             await JSONResponse({"error": "unauthorized"}, status_code=401,
                                headers={"WWW-Authenticate": 'Basic realm="Titan"', "Cache-Control": "no-store"})(scope, receive, send)
             return
