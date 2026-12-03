@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import hmac
+import base64
+import binascii
 import hashlib
 import json
 import os
 import secrets
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -195,6 +198,11 @@ class OnboardingServer(ThreadingHTTPServer):
     def __init__(self, agent='opencode', scope='global', config_path=None, *, providers_only=False):
         super().__init__(('127.0.0.1', 0), Handler)
         self.token = secrets.token_urlsafe(32)
+        # One-time code in the printed link signs the browser in with an
+        # HttpOnly cookie, so hosts that never show the password still work.
+        self.link_code = secrets.token_urlsafe(24)
+        self.link_used = False
+        self.cookie_name = f'titan_setup_{self.server_port}'
         self.agent, self.scope, self.config_path = agent, scope, config_path
         self.providers_only = providers_only
         self.locked_agent = agent if providers_only or titan._explicit_titan_home else None
@@ -243,20 +251,71 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _headers_ok(self, api=False):
+        return self._auth_state(api) == 'ok'
+
+    def _cookie_token(self):
+        values = self.headers.get_all('Cookie', [])
+        if len(values) > 1:
+            return None
+        found = []
+        for part in (values[0] if values else '').split(';'):
+            name, _, value = part.strip().partition('=')
+            if name == self.server.cookie_name:
+                found.append(value)
+        return found[0].encode('utf-8') if len(found) == 1 else (None if found else b'')
+
+    def _auth_state(self, api=False):
+        """'ok', 'denied' (unsafe request headers: 403) or 'auth' (credentials missing or wrong: 401)."""
+        hosts = self.headers.get_all('Host', [])
+        origins = self.headers.get_all('Origin', [])
+        fetch_sites = self.headers.get_all('Sec-Fetch-Site', [])
+        tokens = self.headers.get_all('X-Titan-Token', [])
+        auths = self.headers.get_all('Authorization', [])
         host = f'127.0.0.1:{self.server.server_port}'
-        if self.headers.get('Host') != host:
+        cookie = self._cookie_token()
+        if (hosts != [host] or len(origins) > 1 or len(fetch_sites) > 1 or
+                len(tokens) > 1 or len(auths) > 1 or (tokens and auths) or cookie is None):
+            return 'denied'
+        if origins and origins[0] != 'http://' + host:
+            return 'denied'
+        if fetch_sites and fetch_sites[0].lower() not in {'none', 'same-origin'}:
+            return 'denied'
+        token = self.headers.get('X-Titan-Token', '').encode('utf-8')
+        auth = self.headers.get('Authorization', '')
+        if not token and auth.startswith('Basic '):
+            try:
+                username, token = base64.b64decode(auth[6:], validate=True).split(b':', 1)
+                if username != b'titan':
+                    token = b''
+            except (ValueError, binascii.Error):
+                token = b''
+        if not token and not auth:
+            token = cookie
+        return 'ok' if hmac.compare_digest(token, self.server.token.encode('ascii')) else 'auth'
+
+    def _redeem_link(self):
+        """Exchange the one-time link code for a session cookie."""
+        if urlsplit(self.path).path != '/' or self._auth_state() == 'denied':
             return False
-        origin = self.headers.get('Origin')
-        if origin and origin != 'http://' + host:
+        code = parse_qs(urlsplit(self.path).query).get('code', [''])
+        if len(code) != 1:
             return False
-        if api and not hmac.compare_digest(self.headers.get('X-Titan-Token', '').encode('utf-8'), self.server.token.encode('ascii')):
-            return False
+        with self.server.lock:
+            if self.server.link_used or not hmac.compare_digest(code[0].encode('utf-8'), self.server.link_code.encode('ascii')):
+                return False
+            self.server.link_used = True
+        cookie = f'{self.server.cookie_name}={self.server.token}; Path=/; HttpOnly; SameSite=Strict'
+        self._send(303, b'', 'text/plain', {'Location': '/', 'Set-Cookie': cookie})
         return True
 
-    def _send(self, code, body, content_type='application/json'):
+    def _send(self, code, body, content_type='application/json', extra_headers=None):
         if isinstance(body, dict):
             body = json.dumps(body).encode()
         self.send_response(code)
+        if code == 401:
+            self.send_header('WWW-Authenticate', 'Basic realm="Titan setup"')
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
@@ -268,8 +327,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
-        if not self._headers_ok(path.startswith('/api/')):
-            return self._send(403, {'error': 'Forbidden'})
+        if self._redeem_link():
+            return
+        state = self._auth_state(path.startswith('/api/'))
+        if state != 'ok':
+            # Wrong credentials re-prompt (401) so a mistyped password is not cached.
+            return self._send(401 if state == 'auth' else 403, {'error': 'Forbidden'})
         if path == '/api/state':
             agent = parse_qs(urlsplit(self.path).query).get('agent', [self.server.agent])[0]
             if agent not in {a['id'] for a in self.server.agents}:
@@ -292,8 +355,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {'error': 'Not found'})
 
     def do_POST(self):
-        if not self._headers_ok(True):
-            return self._send(403, {'error': 'Forbidden'})
+        state = self._auth_state(True)
+        if state != 'ok':
+            return self._send(401 if state == 'auth' else 403, {'error': 'Forbidden'})
         if self.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
             return self._send(415, {'error': 'Expected JSON'})
         try:
@@ -356,14 +420,41 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {'error': 'Not found'})
 
 
+class _BrokenPipeTolerant:
+    """Keep the setup server alive after a host closes its end of stdout."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        try:
+            return self._stream.write(text)
+        except (BrokenPipeError, ValueError):
+            return len(text)
+
+    def flush(self):
+        try:
+            self._stream.flush()
+        except (BrokenPipeError, ValueError):
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 def run_onboarding(agent='opencode', *, scope='global', config_path=None, open_browser=True, providers_only=False):
     if providers_only and titan._normalize_agent_name(agent) != agent:
         raise ValueError('Use a lowercase agent name with letters, digits or hyphens')
     if not providers_only and agent not in {a['id'] for a in AGENTS}:
         raise ValueError('Unsupported onboarding agent')
     server = OnboardingServer(agent, scope, config_path, providers_only=providers_only)
-    url = f'http://127.0.0.1:{server.server_port}/#{server.token}'
+    url = f'http://127.0.0.1:{server.server_port}/?code={server.link_code}'
+    # Hosts such as OpenCode stop reading stdout at the "Open onboarding" line,
+    # so it is printed last and later writes tolerate a closed pipe.
+    print(f'[titan] Browser sign-in if asked: username titan, password {server.token}', flush=True)
     print(f'[titan] Open onboarding: {url}', flush=True)
+    original_stdout = sys.stdout
+    sys.stdout = _BrokenPipeTolerant(original_stdout)
     if open_browser:
         webbrowser.open(url)
     # Bound idle lifetime; a running installation is allowed to finish.
@@ -379,6 +470,7 @@ def run_onboarding(agent='opencode', *, scope='global', config_path=None, open_b
         pass
     finally:
         server.server_close()
+        sys.stdout = original_stdout
     return 0 if server.installed else 1
 
 

@@ -23,7 +23,8 @@ class PiWebOnboardingTests(unittest.TestCase):
         self.assertIn('onboardingInProgress', command)
         self.assertLess(command.index('if (result.code !== 0)'), command.index('await restartOwnedServer()'))
         self.assertIn('return;', command[command.index('if (result.code !== 0)'):command.index('await restartOwnedServer()')])
-        self.assertIn('If your browser did not open, visit', command)
+        self.assertIn('Browser sign-in if asked: username titan, password', command)
+        self.assertIn('Open onboarding: (http:', command)
 
     def test_npm_package_contains_the_onboarding_runtime(self):
         with tempfile.TemporaryDirectory() as cache:

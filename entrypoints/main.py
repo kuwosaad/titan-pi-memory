@@ -27,6 +27,7 @@ TITAN_HOME = _RUNTIME_CONTEXT.titan_home
 # the observable bootstrap while the context remains the source of truth.
 os.environ.setdefault("TITAN_BASE_DIR", str(_RUNTIME_CONTEXT.base_dir))
 
+from app.api.security import LocalHTTPGuard
 from app.api.routes import router
 from app.storage.sessions import ensure_dirs
 from app.save_pipeline.auto_ingest import start_auto_ingest_worker, stop_auto_ingest_worker
@@ -73,6 +74,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(lifespan=_lifespan)
+app.add_middleware(LocalHTTPGuard, home=TITAN_HOME)
 
 
 @app.exception_handler(PatternError)

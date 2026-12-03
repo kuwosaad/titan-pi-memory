@@ -169,6 +169,8 @@ with another scene that reused a legacy turn number.
 
 </details>
 
+Graph and setup pages ask for the username and password shown by Titan when they open. Graph passwords expire after 30 minutes and allow only graph access. The local HTTP API uses a private workspace token; other programs running as your user can still read that token and your Titan files. Graph servers accept only loopback hosts.
+
 **Patterns** are proposed conclusions supported by multiple memories and scenes.
 You can inspect candidates and explicitly accept or reject them. Automatic mining
 is disabled by default; pattern discovery is a review workflow, not a promise

@@ -52,7 +52,7 @@ class OptionalImportStartupTests(unittest.TestCase):
 
             sys.meta_path.insert(0, BlockNetworkx())
             from entrypoints.main import app
-            from fastapi.testclient import TestClient
+            from tests.http_client import TestClient
 
             with TestClient(app) as client:
                 memories_response = client.get("/api/memories", params={"limit": 1})
@@ -179,7 +179,7 @@ class OptionalImportStartupTests(unittest.TestCase):
             import json
             import sys
 
-            from fastapi.testclient import TestClient
+            from tests.http_client import TestClient
             from entrypoints.main import app
 
             with TestClient(app) as client:

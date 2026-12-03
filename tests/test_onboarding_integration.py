@@ -1,5 +1,6 @@
 """Exercise browser onboarding over a real loopback socket with isolated data."""
 import http.client
+import base64
 import json
 import os
 import threading
@@ -49,12 +50,51 @@ def selection():
 
 def test_loopback_host_origin_and_token_are_enforced(server):
     assert server.server_address[0] == '127.0.0.1'
-    assert request(server, 'GET', '/api/state')[0] == 403
+    assert request(server, 'GET', '/api/state')[0] == 401
     assert request(server, 'GET', '/api/state', headers=auth(server))[0] == 200
     assert request(server, 'GET', '/api/state', headers={**auth(server), 'Host': 'evil.test'})[0] == 403
     assert request(server, 'GET', '/api/state', headers={**auth(server), 'Origin': 'https://evil.test'})[0] == 403
-    assert request(server, 'POST', '/api/install', selection(), {'Content-Type': 'application/json'})[0] == 403
+    assert request(server, 'POST', '/api/install', selection(), {'Content-Type': 'application/json'})[0] == 401
     assert request(server, 'POST', '/api/install', selection(), {**auth(server), 'Origin': 'https://evil.test'})[0] == 403
+
+
+def test_browser_sign_in_covers_page_assets_and_api(server):
+    for path in ('/', '/app.js', '/api/state'):
+        assert request(server, 'GET', path)[0] == 401
+    credential = base64.b64encode(f'titan:{server.token}'.encode()).decode()
+    headers = {'Authorization': f'Basic {credential}'}
+    for path in ('/', '/app.js', '/api/state'):
+        assert request(server, 'GET', path, headers=headers)[0] == 200
+    assert request(server, 'GET', '/', headers={**headers, 'Host': 'bad.example'})[0] == 403
+    assert request(server, 'GET', '/api/state', headers={**headers, 'Origin': 'https://bad.example'})[0] == 403
+    assert request(server, 'GET', '/api/state', headers={**headers, 'Sec-Fetch-Site': 'cross-site'})[0] == 403
+    assert request(server, 'GET', '/api/state', headers={**headers, 'Sec-Fetch-Site': 'same-origin'})[0] == 200
+    assert request(server, 'GET', '/api/state', headers={**headers, 'Sec-Fetch-Site': 'none'})[0] == 200
+
+
+def test_duplicate_security_headers_are_rejected(server):
+    basic = base64.b64encode(f'titan:{server.token}'.encode()).decode()
+    host = f'127.0.0.1:{server.server_port}'
+    for duplicate in ('Host', 'Origin', 'Authorization', 'X-Titan-Token', 'Sec-Fetch-Site'):
+        conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+        conn.putrequest('GET', '/api/state', skip_host=True)
+        fields = {'Host': host, 'Authorization': f'Basic {basic}'}
+        if duplicate == 'X-Titan-Token':
+            fields.pop('Authorization')
+            fields[duplicate] = server.token
+        elif duplicate == 'Origin':
+            fields[duplicate] = 'http://' + host
+        elif duplicate == 'Sec-Fetch-Site':
+            fields[duplicate] = 'same-origin'
+        for name, value in fields.items():
+            conn.putheader(name, value)
+            if name == duplicate:
+                conn.putheader(name, value)
+        conn.endheaders()
+        response = conn.getresponse()
+        assert response.status == 403
+        response.read()
+        conn.close()
 
 
 def test_install_persists_only_to_agent_namespace_and_redacts_secret(server, tmp_path):
@@ -113,7 +153,8 @@ def test_install_failure_is_reported_without_leaking_exception(server):
 
 def test_ui_assets_are_served(server):
     for path in ('/', '/style.css', '/app.js', '/source-serif-regular.ttf'):
-        assert request(server, 'GET', path)[0] == 200
+        assert request(server, 'GET', path)[0] == 401
+        assert request(server, 'GET', path, headers=auth(server))[0] == 200
 
 
 def test_validation_is_bound_to_exact_payload_and_failure_writes_nothing(server, tmp_path):

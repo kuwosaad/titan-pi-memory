@@ -1,6 +1,5 @@
 (() => {
   'use strict';
-  const token = decodeURIComponent(location.hash.slice(1));
   const content = document.querySelector('#content');
   const actions = document.querySelector('#actions');
   const notice = document.querySelector('#notice');
@@ -12,7 +11,7 @@
 
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   async function api(path, body) {
-    const response = await fetch(path, {method: body === undefined ? 'GET' : 'POST', headers: {'X-Titan-Token': token, ...(body === undefined ? {} : {'Content-Type':'application/json'})}, ...(body === undefined ? {} : {body:JSON.stringify(body)}), cache:'no-store'});
+    const response = await fetch(path, {method: body === undefined ? 'GET' : 'POST', headers: {...(body === undefined ? {} : {'Content-Type':'application/json'})}, ...(body === undefined ? {} : {body:JSON.stringify(body)}), cache:'no-store'});
     let result;
     try { result = await response.json(); } catch { throw new Error('The setup server returned an unexpected response.'); }
     if (!response.ok) throw new Error(result.error || (result.errors || []).join(' ') || result.message || `Setup request failed (${response.status}).`);
@@ -145,7 +144,6 @@
     document.querySelector('#cancel').hidden = true; focusTitle();
   };
   async function init() {
-    if (!token) throw new Error('This setup link is missing its session token. Return to your terminal and open the provided link.');
     catalog = await api('/api/state'); selection = structuredClone(catalog.selected); if (catalog.providers_only) page = 1; render();
   }
   init().catch(err => { content.innerHTML = heading('setup unavailable', 'Could not open setup.', 'Return to your terminal and try again.'); error(err.message); });

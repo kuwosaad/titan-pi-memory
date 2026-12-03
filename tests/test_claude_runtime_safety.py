@@ -191,7 +191,8 @@ def test_shutdown_refuses_while_client_lease_is_active():
         "type": "http",
         "method": "POST",
         "path": "/shutdown",
-        "headers": [(b"x-titan-claude-token", b"token")],
+        "server": ("127.0.0.1", 8000),
+        "headers": [(b"host", b"127.0.0.1:8000"), (b"x-titan-claude-token", b"token")],
     }
     asyncio.run(gateway(scope, receive, send))
 
@@ -297,7 +298,8 @@ def test_event_endpoint_batches_ingest_and_processes_each_session_once(monkeypat
         "type": "http",
         "method": "POST",
         "path": "/events",
-        "headers": [(b"x-titan-claude-token", b"token")],
+        "server": ("127.0.0.1", 8000),
+        "headers": [(b"host", b"127.0.0.1:8000"), (b"x-titan-claude-token", b"token")],
     }
     asyncio.run(gateway(scope, receive, send))
 
@@ -353,7 +355,8 @@ def test_gateway_rejects_oversized_event_body():
         "type": "http",
         "method": "POST",
         "path": "/events",
-        "headers": [(b"x-titan-claude-token", b"token")],
+        "server": ("127.0.0.1", 8000),
+        "headers": [(b"host", b"127.0.0.1:8000"), (b"x-titan-claude-token", b"token")],
     }
     asyncio.run(gateway(scope, receive, send))
     assert sent[0]["status"] == 413

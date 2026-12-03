@@ -83,9 +83,10 @@ class ClaudeDistributionSafetyTests(unittest.TestCase):
             with patch("tools.cli.titan._claude_runtime_state_paths", return_value=[state_path]), patch(
                 "tools.cli.titan._process_alive", return_value=True
             ), patch(
-                "urllib.request.urlopen",
-                return_value=_Response({"ok": True, "pid": 123, "owner_nonce": "different", "started_at": 10.0}),
-            ) as urlopen:
+                "app.api.security.local_http_opener",
+            ) as opener:
+                urlopen = opener.return_value.open
+                urlopen.return_value = _Response({"ok": True, "pid": 123, "owner_nonce": "different", "started_at": 10.0})
                 ok, detail = _stop_verified_claude_runtime()
 
             self.assertFalse(ok)
@@ -108,7 +109,9 @@ class ClaudeDistributionSafetyTests(unittest.TestCase):
             ]
             with patch("tools.cli.titan._claude_runtime_state_paths", return_value=[state_path]), patch(
                 "tools.cli.titan._process_alive", side_effect=[True, False, False]
-            ), patch("urllib.request.urlopen", side_effect=responses) as urlopen:
+            ), patch("app.api.security.local_http_opener") as opener:
+                urlopen = opener.return_value.open
+                urlopen.side_effect = responses
                 ok, detail = _stop_verified_claude_runtime(timeout=0.1)
 
             self.assertTrue(ok, detail)

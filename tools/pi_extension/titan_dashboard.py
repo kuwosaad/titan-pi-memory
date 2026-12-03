@@ -24,6 +24,9 @@ def _get(path: str, **params: Any) -> Dict[str, Any]:
     import urllib.request
     import urllib.parse
     import json as json_module
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from app.api.security import local_http_opener, read_http_token
 
     url = f"{_api_base()}{path}"
     if params:
@@ -32,7 +35,13 @@ def _get(path: str, **params: Any) -> Dict[str, Any]:
             url += "?" + urllib.parse.urlencode(cleaned, doseq=True)
 
     try:
-        with urllib.request.urlopen(url, timeout=5) as resp:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost"} or parsed.username or parsed.password:
+            raise ValueError("Titan API must use a local HTTP address")
+        home = Path(os.environ.get("TITAN_HOME", str(Path.home() / ".titan/agents/pi")))
+        token = read_http_token(home)
+        request = urllib.request.Request(url, headers={"X-Titan-Token": token})
+        with local_http_opener().open(request, timeout=5) as resp:
             return json_module.loads(resp.read())
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace") if e.fp else ""

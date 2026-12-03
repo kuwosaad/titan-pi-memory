@@ -44,13 +44,39 @@ class OnboardingTests(unittest.TestCase):
         return result
 
     def test_state_requires_token_and_rejects_host_and_origin(self):
-        self.assertEqual(self.request('GET', '/api/state')[0], 403)
+        self.assertEqual(self.request('GET', '/api/state')[0], 401)
         token = {'X-Titan-Token': self.server.token}
         status, body = self.request('GET', '/api/state', headers=token)
         self.assertEqual(status, 200)
         self.assertIn('pi', [a['id'] for a in json.loads(body)['agents']])
         self.assertEqual(self.request('GET', '/api/state', headers={**token, 'Origin': 'https://evil.example'})[0], 403)
         self.assertEqual(self.request('GET', '/api/state', headers={**token, 'Host': 'evil.example'})[0], 403)
+
+    def test_link_code_signs_browser_in_once_with_strict_cookie(self):
+        import base64
+        conn = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=3)
+        conn.request('GET', f'/?code={self.server.link_code}', headers={'Sec-Fetch-Site': 'none'})
+        response = conn.getresponse()
+        response.read()
+        cookie = response.getheader('Set-Cookie')
+        conn.close()
+        self.assertEqual((response.status, response.getheader('Location')), (303, '/'))
+        self.assertIn('HttpOnly', cookie)
+        self.assertIn('SameSite=Strict', cookie)
+        session = {'Cookie': cookie.split(';')[0]}
+        self.assertEqual(self.request('GET', '/api/state', headers=session)[0], 200)
+        self.assertEqual(self.request('GET', '/api/state', headers={**session, 'Origin': 'https://evil.example'})[0], 403)
+        # The code works once; a reused or wrong code falls back to sign-in.
+        self.assertEqual(self.request('GET', f'/?code={self.server.link_code}')[0], 401)
+        self.assertEqual(self.request('GET', '/?code=wrong')[0], 401)
+        self.assertEqual(self.request('GET', f'/?code={self.server.link_code}', headers={'Host': 'evil.example'})[0], 403)
+        wrong = base64.b64encode(b'titan:wrong').decode()
+        self.assertEqual(self.request('GET', '/', headers={'Authorization': f'Basic {wrong}'})[0], 401)
+        self.assertEqual(self.request('GET', '/api/state', headers={'Cookie': f'{self.server.cookie_name}=wrong'})[0], 401)
+
+    def test_cross_site_code_cannot_sign_in(self):
+        self.assertEqual(self.request('GET', f'/?code={self.server.link_code}', headers={'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        self.assertFalse(self.server.link_used)
 
     def test_install_saves_selected_models_and_keys_in_agent_namespace(self):
         data = {'agent': 'pi', 'extraction': {'backend': 'openai', 'model': 'gpt-4o-mini'},
