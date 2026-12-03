@@ -66,6 +66,7 @@ jobs:
 
       - name: Record local Ollama network activity
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        shell: bash
         env:
           TITAN_TEST_LOCAL_NETWORK_TRACE: ollama-connect.log
         run: |

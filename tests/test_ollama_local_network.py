@@ -114,7 +114,10 @@ def test_ollama_local_mode_has_no_outbound_connections(tmp_path):
     trace = os.getenv("TITAN_TEST_LOCAL_NETWORK_TRACE")
     if trace:
         # -f observes child processes that would bypass the Python audit hook.
-        command = ["strace", "-f", "-e", "trace=connect", "-o", trace, *command]
+        command = [
+            "strace", "-f", "-s", "0", "-e", "trace=connect,sendto,sendmsg,sendmmsg",
+            "-o", trace, *command,
+        ]
     env = {
         key: os.environ[key]
         for key in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR")
@@ -133,16 +136,17 @@ def test_ollama_local_mode_has_no_outbound_connections(tmp_path):
     assert run.returncode == 0, run.stdout + run.stderr
     report = json.loads(run.stdout.splitlines()[-1])
     if trace:
-        internet_connects = [
+        internet_calls = [
             line for line in Path(trace).read_text(encoding="utf-8").splitlines()
             if re.search(r"sa_family=AF_INET6?\b", line)
         ]
-        assert len(internet_connects) >= 3, internet_connects
+        internet_connects = [line for line in internet_calls if "connect(" in line]
+        assert len(internet_connects) >= 3, internet_calls
         port = report["fixture_port"]
         assert all(
             f"sin_port=htons({port})" in line and 'inet_addr("127.0.0.1")' in line
-            for line in internet_connects
-        ), internet_connects
+            for line in internet_calls
+        ), internet_calls
         report["traced_internet_connects"] = len(internet_connects)
         report["traced_non_loopback_connects"] = 0
     print(json.dumps(report, sort_keys=True))
