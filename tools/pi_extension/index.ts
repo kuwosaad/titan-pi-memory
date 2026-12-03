@@ -299,18 +299,21 @@ function extractTextContent(
     .join("\n");
 }
 
-async function inspectServer(): Promise<"ready" | "offline" | "occupied"> {
+async function inspectServer(): Promise<"ready" | "offline" | "occupied" | "outdated"> {
   let response: Response;
   try {
     response = await titanFetch(`${TITAN_API_BASE}/api/runtime`, { signal: AbortSignal.timeout(3000) });
   } catch {
     return "offline";
   }
+  // A Titan daemon from another release rejects this token (401) or answers without token auth.
+  if (response.status === 401) return "outdated";
   if (!response.ok) return "occupied";
   try {
     const runtime = await response.json() as TitanRuntimeResponse;
     if (runtime.http_auth === "token-v1" && runtime.agent_name === "pi" && typeof runtime.titan_home === "string" &&
         realpathSync(runtime.titan_home) === realpathSync(TITAN_HOME)) return "ready";
+    if (runtime.http_auth !== "token-v1" && runtime.agent_name === "pi") return "outdated";
   } catch {
     // An unrelated service can answer HTTP without identifying a Titan workspace.
   }
@@ -331,6 +334,10 @@ async function ensureServerRunning(): Promise<boolean> {
 async function connectOrStartServer(): Promise<boolean> {
   const status = await inspectServer();
   if (status === "ready") return true;
+  if (status === "outdated") {
+    runtimeError = `A Titan server from a different version is running at ${TITAN_API_BASE}. Stop it or restart Titan, then try again.`;
+    return false;
+  }
   if (status === "occupied") {
     runtimeError = `The endpoint ${TITAN_API_BASE} did not identify this Pi workspace. Choose a free TITAN_PI_PORT.`;
     return false;
@@ -1864,9 +1871,9 @@ export default function titanPiExtension(pi: ExtensionAPI) {
         env: { ...process.env, TITAN_HOME, TITAN_AGENT_NAME: "pi", PYTHONUNBUFFERED: "1" },
       }, (chunk) => {
         onboardingOutput += chunk;
-        const match = onboardingOutput.match(/\[titan\] Open onboarding: (http:\/\/127\.0\.0\.1:\d+\/)\s+\[titan\] Browser sign-in: username titan, password ([^\s]+)/);
+        const match = onboardingOutput.match(/\[titan\] Browser sign-in if asked: username titan, password ([^\s]+)\s+\[titan\] Open onboarding: (http:\/\/127\.0\.0\.1:\d+\/\?code=[^\s]+)/);
         if (match) {
-          ctx.ui.notify(`Open ${match[1]}. Browser sign-in: username titan, password ${match[2]}`, "info");
+          ctx.ui.notify(`Open ${match[2]} (it signs in automatically). Browser sign-in if asked: username titan, password ${match[1]}`, "info");
           onboardingOutput = "";
         }
       });
