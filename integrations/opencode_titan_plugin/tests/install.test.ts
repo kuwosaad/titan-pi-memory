@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdtemp, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -28,6 +28,18 @@ async function fixture() {
 }
 
 describe("installOpenCodePlugin", () => {
+  let inheritedXdgConfigHome: string | undefined
+
+  beforeEach(() => {
+    inheritedXdgConfigHome = process.env.XDG_CONFIG_HOME
+    delete process.env.XDG_CONFIG_HOME
+  })
+
+  afterEach(() => {
+    if (inheritedXdgConfigHome === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = inheritedXdgConfigHome
+  })
+
   test("installs the bundle, skills, and classic MCP config without losing JSONC comments", async () => {
     const { root, source, skills } = await fixture()
     const configPath = join(root, "config", "opencode.jsonc")
