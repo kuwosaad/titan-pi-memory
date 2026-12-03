@@ -8,6 +8,7 @@ architecture migration.
 
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 import stat
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 SQLITE_TIMEOUT_SECONDS = 30.0
+logger = logging.getLogger(__name__)
 
 
 def resolve_sqlite_path(default_path: Path, *, base_dir: Optional[Path] = None) -> Path:
@@ -51,21 +53,32 @@ def connect_sqlite(path: Path, *, read_only: bool = False) -> sqlite3.Connection
         # SQLite derives new journal and WAL modes from the database mode.
         # Also repair pre-existing sidecars before SQLite can open them.
         for suffix in ("", "-journal", "-wal", "-shm"):
-            flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-            if not suffix:
-                flags |= os.O_CREAT
+            target = f"{path}{suffix}"
+            safe = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            writable = True
             try:
-                fd = os.open(f"{path}{suffix}", flags, 0o600)
+                fd = os.open(target, os.O_RDWR | safe | (0 if suffix else os.O_CREAT), 0o600)
             except FileNotFoundError:
                 if suffix:
                     continue
                 raise
+            except PermissionError:
+                # A read-only file (or one left root-owned by ``sudo``) is not a
+                # reason to refuse to start; links are still refused below.
+                fd = os.open(target, os.O_RDONLY | safe)
+                writable = False
             try:
                 if os.name == "posix":
                     info = os.fstat(fd)
-                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                         raise OSError("Refusing unsafe SQLite file")
-                    os.fchmod(fd, 0o600)
+                    if info.st_uid != os.geteuid():
+                        logger.warning("SQLite file is owned by uid %s, not the current user: %s", info.st_uid, target)
+                    else:
+                        # Keep a read-only file read-only; only drop group/other access.
+                        os.fchmod(fd, 0o600 if writable else stat.S_IMODE(info.st_mode) & 0o700)
+                if not writable:
+                    logger.warning("SQLite file is not writable; Titan cannot save to it: %s", target)
             finally:
                 os.close(fd)
         conn = sqlite3.connect(path, timeout=SQLITE_TIMEOUT_SECONDS)

@@ -76,6 +76,24 @@ def test_sqlite_refuses_link_targets(tmp_path):
     assert mode(outside) == 0o644
 
 
+def test_sqlite_read_only_database_warns_and_still_opens(tmp_path, caplog):
+    db = tmp_path / "store.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE sample (value TEXT)")
+    db.chmod(0o444)
+    try:
+        with caplog.at_level("WARNING", logger="app.storage.sqlite"):
+            conn = connect_sqlite(db)
+        try:
+            assert conn.execute("SELECT count(*) FROM sample").fetchone()[0] == 0
+        finally:
+            conn.close()
+        assert "not writable" in caplog.text
+        assert mode(db) == 0o400
+    finally:
+        db.chmod(0o600)
+
+
 def test_codex_spool_is_private_and_refuses_link(tmp_path):
     traces = tmp_path / "traces"
     old_umask = os.umask(0)
