@@ -21,7 +21,7 @@ var rules = [
   ["credential", new RegExp(`((?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|client[_-]?key|private[_-]?key|token|secret|password|passphrase|credential|pwd)[A-Za-z0-9_-]*)["']?\\s*(?:[:=]|(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))is(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_])))\\s*)(?!["']?\\[redacted\\])("[^"\\n]*"|'[^'\\n]*'|[^\\s"'\`,;}{\\[\\]]+)`, "gi")]
 ];
 var token = new RegExp("(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]{20,}(?![A-Za-z0-9_+/=-])", "g");
-var card = new RegExp("(?<!\\d)(?:\\d[ -]?){13,19}(?!\\d)", "g");
+var card = new RegExp("(?<![0-9A-Za-z-])(?:[0-9][ -]?){13,19}(?![0-9A-Za-z])", "g");
 var hashContext = new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:commit|sha(?:1|256|384|512)?|hash|checksum|digest|integrity)(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "i");
 var sensitive = new RegExp("(?:token|secret|password|api[_-]?key|(?:^|[_-])auth(?:[_-]|$)|authorization|cookie|credential|private[_-]?key|access[_-]?key|client[_-]?key)", "i");
 var metric = new RegExp("^(?:(?:(?:input|output|prompt|completion|total|max|min|cached|reasoning)[_-]?)?tokens(?:[_-]?(?:used|count|usage|limit|remaining|total))?|tokens?[_-]?(?:count|usage|limit|used|remaining))$", "i");
