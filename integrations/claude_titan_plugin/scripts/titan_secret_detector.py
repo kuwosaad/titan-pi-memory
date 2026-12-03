@@ -40,8 +40,9 @@ _RULES = tuple((name, _compile(pattern, flags)) for name, pattern, flags in (
     ("notion", r"\b(?:ntn_|secret_)[A-Za-z0-9]{12,}\b", 0),
     ("api_key", r"\bsk[-_][A-Za-z0-9_-]{8,}\b", 0),
     ("jwt", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b", 0),
-    # Case-sensitive scheme and a token-like value: a digit, base64 symbol or inner capital.
-    ("authorization", r"\b(?:Bearer|bearer|BEARER|Basic|BASIC)\s+(?=[A-Za-z0-9._~+/=-]*(?:[0-9+/=]|[a-z][A-Z]))[A-Za-z0-9._~+/=-]{8,}", 0),
+    # Case-sensitive scheme and a token-like value: a digit, base64 symbol or
+    # inner capital, or 16+ characters (longer than ordinary words).
+    ("authorization", r"\b(?:Bearer|bearer|BEARER|Basic|BASIC)\s+(?:(?=[A-Za-z0-9._~+/=-]*(?:[0-9+/=]|[a-z][A-Z]))[A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{16,})", 0),
     ("credential", r'''(\b(?:[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|client[_-]?key|private[_-]?key|token|secret|password|passphrase|credential|pwd)[A-Za-z0-9_-]*)["']?\s*(?:[:=]|\bis\b)\s*)(?!["']?\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s"'`,;}{\[\]]+)''', re.I),
 ))
 _TOKEN = re.compile(r"(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]{20,}(?![A-Za-z0-9_+/=-])")
