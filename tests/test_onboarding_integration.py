@@ -54,7 +54,7 @@ def test_loopback_host_origin_and_token_are_enforced(server):
     assert request(server, 'GET', '/api/state', headers=auth(server))[0] == 200
     assert request(server, 'GET', '/api/state', headers={**auth(server), 'Host': 'evil.test'})[0] == 403
     assert request(server, 'GET', '/api/state', headers={**auth(server), 'Origin': 'https://evil.test'})[0] == 403
-    assert request(server, 'POST', '/api/install', selection(), {'Content-Type': 'application/json'})[0] == 403
+    assert request(server, 'POST', '/api/install', selection(), {'Content-Type': 'application/json'})[0] == 401
     assert request(server, 'POST', '/api/install', selection(), {**auth(server), 'Origin': 'https://evil.test'})[0] == 403
 
 
