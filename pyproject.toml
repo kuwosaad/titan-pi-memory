@@ -112,3 +112,7 @@ config = [
   "scripts/titan_engine.zip",
   "skills/*/SKILL.md",
 ]
+
+[tool.uv]
+# cryptography 49+ ships no Intel macOS wheels; installs use --only-binary.
+constraint-dependencies = ["cryptography<49"]

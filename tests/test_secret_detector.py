@@ -3,7 +3,25 @@ from app.security.detector import redact_text, sanitize
 
 # The audit's exact strings were unavailable; these are independent examples.
 import json
+import os
 from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolated_titan_home(tmp_path, monkeypatch):
+    """Keep every save in this module out of the developer's real Titan home."""
+    from app.runtime.context import reset_runtime_context_cache
+    home = tmp_path / 'titan-home'
+    for name in list(os.environ):
+        if name.startswith('TITAN_') and name != 'TITAN_SECRET_MODE':
+            monkeypatch.delenv(name, raising=False)
+    for name in ('TITAN_HOME', 'TITAN_BASE_DIR', 'TITAN_SHARED_HOME'):
+        monkeypatch.setenv(name, str(home))
+    reset_runtime_context_cache()
+    yield
+    reset_runtime_context_cache()
 # Build credential-shaped fixtures from synthetic components at test time.
 FIXTURES = Path(__file__).parent / "fixtures"
 FAKE_CREDENTIALS = ["".join(parts) for parts in json.loads((FIXTURES / "synthetic-secret-corpus.json").read_text())]
@@ -81,11 +99,13 @@ def test_extracted_secret_is_removed_before_embedding_and_storage(monkeypatch):
           patch.object(pipeline, 'extract_atomic_memories', return_value=[
               {'text': 'The key is ' + fake, 'stream': 'learnings', 'type': 'fact'}]),
           patch.object(pipeline, 'embed', return_value=[]) as embed,
+          patch.object(pipeline, 'append_scene') as save_scene,
           patch.object(pipeline, 'append_memories', side_effect=lambda records: records) as save):
         pipeline.run_memory_pipeline_outcome('s1', 1, 'Remember our deployment choice.',
                                              'We chose Tuesday.')
     assert fake not in str(embed.call_args)
     assert fake not in str(save.call_args)
+    save_scene.assert_called_once()  # Never touches the real Titan home.
 
 
 def test_adapters_redact_before_their_spool_and_strict_blocks(monkeypatch):
