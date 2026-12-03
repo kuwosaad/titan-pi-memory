@@ -299,12 +299,19 @@ class JsonMemoryRepository:
         scenes = read_json(self._path.parent / "scenes.json", [])
         return {str(scene.get("scene_id") or "") for scene in scenes if isinstance(scene, dict)}
 
+    def _legacy_ids(self) -> set[str]:
+        marker = self._path.with_name(self._path.name + ".provenance-v1.json")
+        return {str(item) for item in read_json(marker, {}).get("legacy_ids", [])}
+
     def load_all_memories(self) -> List[Dict[str, Any]]:
         with _MEMORIES_LOCK:
             scene_ids = self._scene_ids()
+            # Snapshotted legacy orphans stay recallable, labeled legacy_unprovable.
+            legacy_ids = self._legacy_ids()
             return [_normalize_memory(mem) for mem in read_json(self._path, [])
-                    if isinstance(mem, dict) and str(mem.get("scene_id") or "").strip() in scene_ids
-                    and str(mem.get("scene_id") or "").strip()]
+                    if isinstance(mem, dict) and (
+                        (str(mem.get("scene_id") or "").strip() and str(mem.get("scene_id") or "").strip() in scene_ids)
+                        or str(mem.get("id")) in legacy_ids)]
 
     def save_all_memories(self, memories: List[Dict[str, Any]]) -> None:
         with _MEMORIES_LOCK:
@@ -469,6 +476,7 @@ class SqliteMemoryRepository:
         self._lock = threading.RLock()
         self._scene_texts = SceneTextLookup()
         self._has_lean_column = False
+        self._legacy_snapshot_ready = False
         if initialize:
             from .scenes import SqliteSceneRepository
             SqliteSceneRepository(db_path)
@@ -927,9 +935,21 @@ class SqliteMemoryRepository:
             rows = conn.execute(query, (int(limit),)).fetchall()
         return [row["session_id"] for row in rows if row["session_id"]]
 
-    @staticmethod
-    def _grounded_clause() -> str:
-        return "scene_id IS NOT NULL AND trim(scene_id) != '' AND EXISTS (SELECT 1 FROM scenes WHERE scenes.scene_id=memories.scene_id)"
+    def _grounded_clause(self) -> str:
+        # Recall rows with a saved scene, plus the one-time legacy snapshot so
+        # historical memories stay searchable (labeled legacy_unprovable). A
+        # read-only adapter on a store that predates the migration has no
+        # snapshot table and no scene guarantee yet, so all of its rows are legacy.
+        if not self._legacy_snapshot_ready:
+            with self._lock, self._connect() as conn:
+                tables = {row[0] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('scenes','provenance_legacy_orphans')")}
+            if tables != {"scenes", "provenance_legacy_orphans"}:
+                return "1=1"
+            self._legacy_snapshot_ready = True
+        return ("((scene_id IS NOT NULL AND trim(scene_id) != '' AND EXISTS "
+                "(SELECT 1 FROM scenes WHERE scenes.scene_id=memories.scene_id)) "
+                "OR id IN (SELECT memory_id FROM provenance_legacy_orphans))")
 
     def _filtered_rows(
         self,

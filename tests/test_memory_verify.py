@@ -93,13 +93,36 @@ def test_json_legacy_migration_and_new_write_enforcement(tmp_path):
         repo.append_memories([memory(None, id="new:0")])
     (tmp_path / "scenes.json").write_text(json.dumps([scene()]))
     repo.append_memories([memory()])
-    assert len(repo.query_candidates(CandidateFilters(None, None, False, None, "both", 0))) == 1
+    recalled = repo.query_candidates(CandidateFilters(None, None, False, None, "both", 0))
+    assert sorted(item["id"] for item in recalled) == ["old:0", "session:1:0"]
     assert not verify_store(path)["failures"]
     records = json.loads(path.read_text())
     records.append(memory(None, id="injected:0"))
     path.write_text(json.dumps(records))
     repo.migrate_legacy_provenance()
     assert verify_store(path)["failures"][0]["reason"] == "orphan"
+    assert "injected:0" not in {item["id"] for item in repo.load_all_memories()}
+
+
+def test_legacy_orphans_stay_recallable_but_new_orphans_do_not(tmp_path):
+    path = tmp_path / "store.db"
+    repo = SqliteMemoryRepository(path)
+    SqliteSceneRepository(path).append_scenes([scene()])
+    repo.append_memories([memory()])
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM metadata WHERE key='provenance_v1_migrated'")
+        db.execute("DELETE FROM scenes")
+    repo = SqliteMemoryRepository(path)
+    legacy_id = memory()["id"]
+    assert [item["id"] for item in repo.get_recent_memories()] == [legacy_id]
+    assert repo.get_memory_count() == 1
+    assert set(repo.query_by_ids([legacy_id])) == {legacy_id}
+    assert repo.load_all_memories()[0]["verification_status"] == "legacy_unprovable"
+    assert len(repo.query_candidates(CandidateFilters(None, None, False, None, "both", 0))) == 1
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE memories SET id='injected:0' WHERE id=?", (legacy_id,))
+    assert repo.get_recent_memories() == []
+    assert SqliteMemoryRepository(path, initialize=False).get_memory_count() == 0
 
 
 def test_direct_pipeline_persists_scene_before_memory(tmp_path, monkeypatch):
