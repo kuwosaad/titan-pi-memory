@@ -100,10 +100,11 @@ config = [
   "commands/*.md",
   "scripts/titan_engine.zip",
   "scripts/install_grok.sh",
+  "scripts/*.py",
   "scripts/titan-grok",
   "skills/*/SKILL.md",
 ]
-"integrations.hermes_titan_plugin" = ["README.md", "plugin.yaml"]
+"integrations.hermes_titan_plugin" = ["titan_secret_detector.py", "README.md", "plugin.yaml"]
 "integrations.opencode_titan_plugin" = [
   "package.json",
   "dist/server.js",

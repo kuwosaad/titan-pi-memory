@@ -29,7 +29,7 @@ PI_REQUIRED_PAYLOADS = (
     "tools/cli/onboarding_ui/index.html", "tools/cli/onboarding_ui/style.css",
     "tools/cli/onboarding_ui/app.js", "tools/cli/onboarding_ui/source-serif-regular.ttf",
     "tools/cli/onboarding_ui/FONT-LICENSE.md", "tools/opencode/__init__.py",
-    "tools/opencode/install_plugin.py", "tools/pi_extension/index.ts", "tools/pi_extension/install.sh",
+    "tools/opencode/install_plugin.py", "tools/pi_extension/index.ts", "tools/pi_extension/secret_detector.ts", "tools/pi_extension/install.sh",
     "tools/pi_extension/README.md", "tools/pi_extension/server.py",
     "tools/pi_extension/titan_runtime.py", "tools/pi_extension/titan_engine.zip",
     "tools/pi_extension/titan_dashboard.py", "tools/pi_extension/prompts/memory-sync.md",

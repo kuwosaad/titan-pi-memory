@@ -10,19 +10,14 @@ from pathlib import Path
 from typing import Any, TextIO
 from uuid import uuid4
 
+# This generated copy is byte-for-byte checked against the core detector in CI.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from titan_secret_detector import redact_text, sanitize, strict_mode
 
 MAX_STRING_LENGTH = 1200
 MAX_LIST_ITEMS = 20
 MAX_DICT_ITEMS = 40
-SECRET_PATTERNS = [
-    (re.compile(r"([A-Za-z_][A-Za-z0-9_]*API_KEY\s*=\s*)[^\s\"']+"), r"\1[REDACTED]"),
-    (re.compile(r"(Authorization\s*:\s*Bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE), r"\1[REDACTED]"),
-    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "[REDACTED]"),
-    (re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"), "[REDACTED]"),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "[REDACTED]"),
-    (re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"), "[REDACTED]"),
-]
-SECRET_KEY_RE = re.compile(r"(api[_-]?key|authorization|token|secret|password|credential)", re.IGNORECASE)
+SECRET_KEY_RE = re.compile(r"(api[_-]?key|client[_-]?key|private[_-]?key|access[_-]?key|authorization|token|secret|password|credential)", re.IGNORECASE)
 
 
 def _now_iso() -> str:
@@ -35,10 +30,7 @@ def _safe_session_id(value: Any) -> str:
 
 
 def _redact_string(value: str) -> str:
-    redacted = value
-    for pattern, replacement in SECRET_PATTERNS:
-        redacted = pattern.sub(replacement, redacted)
-    return redacted
+    return redact_text(value)[0].replace("[redacted]", "[REDACTED]")
 
 
 def _compact(value: Any, *, depth: int = 0) -> Any:
@@ -147,6 +139,13 @@ def build_trace_events(payload: dict[str, Any]) -> tuple[str, list[dict[str, Any
     event_name = str(_first(payload, "hook_event_name", "event_name", "name") or "unknown")
     session_id = _safe_session_id(_first(payload, "session_id", "conversation_id", "thread_id"))
     records = []
+    if strict_mode() and sanitize(payload)[1]:
+        payload = {"hook_event_name": "credential_blocked"}
+        event_name = "credential_blocked"
+        records.append({"schema_version": "v1", "session_id": session_id,
+                        "event_id": f"codex-{uuid4().hex}", "event_type": event_name,
+                        "ts": _now_iso(), "payload": {"blocked": True}})
+        return session_id, records
     for event_type, event_payload in _event_type_records(event_name, payload):
         records.append(
             {
@@ -183,7 +182,7 @@ def append_trace_events(trace_dir: Path, session_id: str, records: list[dict[str
     path = trace_dir / f"{_safe_session_id(session_id)}.jsonl"
     with path.open("a", encoding="utf-8") as handle:
         for record in records:
-            handle.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
+            handle.write(json.dumps(sanitize(record)[0], sort_keys=True, separators=(",", ":")) + "\n")
     try:
         path.chmod(0o600)
     except OSError:

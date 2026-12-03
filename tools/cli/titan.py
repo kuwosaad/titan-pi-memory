@@ -1646,6 +1646,7 @@ _CLAUDE_PLUGIN_RELEASE_FILES = (
     "PRIVACY.md",
     "hooks/hooks.json",
     "scripts/titan_claude_hook.py",
+    "scripts/titan_secret_detector.py",
     "scripts/titan_claude_mcp.py",
     "runtime/__init__.py",
     "runtime/client.py",
@@ -2169,6 +2170,7 @@ def _codex_plugin_files_ok() -> tuple[bool, List[str]]:
         CODEX_PLUGIN_DIR / ".mcp.json",
         CODEX_PLUGIN_DIR / "hooks" / "hooks.json",
         CODEX_PLUGIN_DIR / "scripts" / "titan_codex_hook.py",
+        CODEX_PLUGIN_DIR / "scripts" / "titan_secret_detector.py",
         CODEX_PLUGIN_DIR / "scripts" / "titan_first_run.py",
         CODEX_PLUGIN_DIR / "scripts" / "titan_runtime.py",
         CODEX_PLUGIN_DIR / "README.md",
@@ -3481,6 +3483,66 @@ def run_verify(args: argparse.Namespace) -> int:
     return int(any(result.get("error") or result["failures"] for result in results))
 
 
+def run_scan(agent: Optional[str], all_agents: bool) -> int:
+    """Read existing stores without printing matched values or modifying them."""
+    from collections import Counter
+    from app.security.scan import scan_database, scan_text_file
+
+    # Only the explicitly configured runtime overrides a named agent. The CLI
+    # itself sets TITAN_BASE_DIR during import, so do not treat that as user input.
+    from app.runtime.context import get_runtime_context
+    use_active = bool(_explicit_titan_home or _explicit_titan_base_dir or os.getenv("TITAN_SPOOL_DIR") or os.getenv("TITAN_MEMORY_DB_PATH"))
+    active = get_runtime_context() if use_active and (not agent or _explicit_titan_home) else None
+    roots = [resolve_agent_titan_home(agent or DEFAULT_AGENT_NAME)]
+    if all_agents:
+        shared = active.shared_home if active else TITAN_HOME
+        agents = shared / "agents"
+        roots = [shared] + (sorted(p for p in agents.iterdir() if p.is_dir() and not p.is_symlink()) if agents.is_dir() else [])
+    if active and not all_agents:
+        roots = [active.base_dir]
+    elif active and active.base_dir not in roots:
+        roots.append(active.base_dir)
+    totals: Dict[str, Counter] = {}
+    scanned = 0
+    failed = 0
+    seen_paths: set[Path] = set()
+    for root in roots:
+        memory_dir = root / "out" / "memories"
+        database = active.memory_db_path if active and root == active.base_dir else memory_dir / "memory_store.db"
+        if database.is_file() and not database.is_symlink():
+            try:
+                locations = scan_database(database)
+                scanned += 1
+                for location, counts in locations.items():
+                    totals.setdefault(location, Counter()).update(counts)
+            except (OSError, sqlite3.Error):
+                failed += 1
+        paths = [(memory_dir / "memories.json", "memories"), (memory_dir / "scenes.json", "scenes")]
+        directories = [root / "traces", root / "out" / "traces"]
+        if active and (root == active.base_dir or all_agents):
+            directories.append(active.trace_dir)
+        for directory in directories:
+            try:
+                if directory.is_dir() and not directory.is_symlink():
+                    paths.extend((path, "traces") for path in directory.iterdir() if path.suffix in {".json", ".jsonl"})
+            except OSError:
+                failed += 1
+        for path, location in paths:
+            if not path.is_file() or path.is_symlink() or path.resolve() in seen_paths:
+                continue
+            seen_paths.add(path.resolve())
+            try:
+                totals.setdefault(location, Counter()).update(scan_text_file(path))
+                scanned += 1
+            except (OSError, UnicodeError):
+                failed += 1
+    print(f"Files scanned: {scanned}; errors: {failed}")
+    for location in sorted(totals):
+        for kind, count in sorted(totals[location].items()):
+            print(f"{location} {kind}: {count}")
+    return 1 if failed else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="titan", description="Titan CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -3490,6 +3552,11 @@ def build_parser() -> argparse.ArgumentParser:
     verify_group.add_argument("--agent", help="Agent to inspect (default: opencode).")
     verify_group.add_argument("--all", action="store_true", help="Inspect all agent stores.")
     verify_parser.add_argument("--json", action="store_true", dest="json_output", help="Print machine-readable results.")
+
+    scan_parser = subparsers.add_parser("scan", help="Count possible credentials in existing stores")
+    scan_scope = scan_parser.add_mutually_exclusive_group()
+    scan_scope.add_argument("--agent", help="Agent store to scan (default: opencode)")
+    scan_scope.add_argument("--all", action="store_true", help="Scan all existing agent stores")
 
     setup_parser = subparsers.add_parser("setup", help="Set up Titan end-to-end for an agent")
     setup_parser.add_argument("agent", nargs="?", default=DEFAULT_AGENT_NAME, help="Agent to set up (default: opencode).")
@@ -3652,6 +3719,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "verify":
         return run_verify(args)
+    if args.command == "scan":
+        return run_scan(args.agent, args.all)
     if args.command == "setup":
         normalized_setup_agent = _normalize_agent_name(args.agent)
         terminal_options = (args.terminal or args.non_interactive or args.dry_run or args.verify

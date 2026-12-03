@@ -1,3 +1,4 @@
+import { redact, isBlocked } from "./secret_detector";
 /**
  * Titan Pi Extension
  *
@@ -146,13 +147,15 @@ function writeSpoolEvent(
   const target = resolve(SPOOL_DIR, `${sessionId}.jsonl`);
   mkdirSync(dirname(target), { recursive: true });
 
+  const safePayload = redact(payload);
+  const blocked = isBlocked(safePayload);
   const traceEvent = {
     session_id: sessionId,
     event_id: randomUUID(),
-    event_type: eventType,
+    event_type: blocked ? "credential_blocked" : eventType,
     ts: new Date().toISOString(),
     schema_version: "v1",
-    payload,
+    payload: blocked ? { blocked: true } : safePayload,
   };
 
   appendFileSync(target, JSON.stringify(traceEvent) + "\n", {
@@ -179,7 +182,8 @@ function writeServerLog(stream: "stdout" | "stderr", message: string): void {
 /** Compact a value to a short string for spool payloads. */
 function compactText(value: unknown, limit = 1000): string {
   if (value === undefined || value === null) return "";
-  const raw = typeof value === "string" ? value : JSON.stringify(value);
+  const safe = redact(value);
+  const raw = typeof safe === "string" ? safe : JSON.stringify(safe);
   const cleaned = raw.replace(/\s+/g, " ").trim();
   if (cleaned.length <= limit) return cleaned;
   return cleaned.slice(0, limit - 3).trimEnd() + "...";
@@ -1119,7 +1123,7 @@ export default function titanPiExtension(pi: ExtensionAPI) {
       session_id: sessionId,
       tool: toolName,
       call_id: event.toolCallId,
-      args: input ? compactText(JSON.stringify(input), 500) : undefined,
+      args: input ? compactText(input, 500) : undefined,
       output: {
         error: event.isError
           ? compactText(

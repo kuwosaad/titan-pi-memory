@@ -43,6 +43,7 @@ const requiredPiPayloads = [
   'tools/opencode/__init__.py',
   'tools/opencode/install_plugin.py',
   'tools/pi_extension/index.ts',
+  'tools/pi_extension/secret_detector.ts',
   'tools/pi_extension/install.sh',
   'tools/pi_extension/README.md',
   'tools/pi_extension/server.py',

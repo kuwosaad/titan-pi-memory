@@ -16,22 +16,14 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterable
 
+# This generated copy is byte-for-byte checked against the core detector in CI.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from titan_secret_detector import redact_text, sanitize, strict_mode
 
 from titan_grok_env import agent_home
 SOURCE = "grok"
 TEXT_LIMIT = 2000
 TOOL_LIMIT = 1000
-
-_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?i)\b([A-Z0-9_]*(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_]*\s*=\s*)[^\s'\"`]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(Authorization\s*:\s*Bearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1[REDACTED]"),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}\b"), "[REDACTED_OPENAI_KEY]"),
-    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{10,}\b"), "[REDACTED_GITHUB_TOKEN]"),
-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{10,}\b"), "[REDACTED_GITHUB_TOKEN]"),
-    (re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"), "[REDACTED_GOOGLE_KEY]"),
-    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "[REDACTED_SLACK_TOKEN]"),
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL), "[REDACTED_PRIVATE_KEY]"),
-)
 
 # Normalize PascalCase / snake_case / camelCase hook names to a canonical key.
 _EVENT_ALIASES: dict[str, str] = {
@@ -58,13 +50,12 @@ def _now_iso() -> str:
 
 
 def _redact_text(text: str) -> str:
-    redacted = text
-    for pattern, replacement in _SECRET_PATTERNS:
-        redacted = pattern.sub(replacement, redacted)
-    return redacted
+    return redact_text(text)[0].replace("[redacted]", "[REDACTED]")
 
 
 def _as_text(value: Any) -> str:
+    # Preserve field names until structured credential fields are redacted.
+    value = sanitize(value)[0]
     if value is None:
         return ""
     if isinstance(value, str):
@@ -204,6 +195,8 @@ def build_trace_events(payload: dict[str, Any]) -> list[dict[str, Any]]:
     event_name = _normalize_event_name(raw_event)
     session_id = resolve_session_id(payload)
     cwd = _cwd(payload)
+    if strict_mode() and sanitize(payload)[1]:
+        return [_event_base(session_id, "credential_blocked", {"blocked": True})]
 
     if event_name == "session_start":
         event_payload = _clean_payload(
@@ -337,7 +330,7 @@ def append_trace_events(events: list[dict[str, Any]], trace_dir: Path) -> None:
         session_id = str(event.get("session_id") or "default")
         target = trace_dir / f"{_safe_session_filename(session_id)}.jsonl"
         with target.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(event, ensure_ascii=True, sort_keys=True) + "\n")
+            handle.write(json.dumps(sanitize(event)[0], ensure_ascii=True, sort_keys=True) + "\n")
 
 
 def read_stdin_payload(stdin: Any = sys.stdin) -> dict[str, Any]:

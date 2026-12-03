@@ -26,6 +26,7 @@ const runtimePaths = [
   'integrations/claude_titan_plugin',
   'integrations/codex_titan_plugin',
   'integrations/hermes_titan_plugin/__init__.py',
+  'integrations/hermes_titan_plugin/titan_secret_detector.py',
   'integrations/hermes_titan_plugin/titan_runtime.py',
   'integrations/hermes_titan_plugin/plugin.yaml',
   'integrations/hermes_titan_plugin/README.md',

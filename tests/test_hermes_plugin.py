@@ -181,9 +181,8 @@ class HermesPluginTests(unittest.TestCase):
             "y" * (plugin.MAX_TEXT_CHARS - 30)
             + ' DB_PASSWORD="correct horse battery staple zebra quantum" end'
         )
-        self.assertNotIn("DB_PASSWORD", goal)
         self.assertNotIn("correct horse", goal)
-        self.assertTrue(goal.endswith(" [redacted] end"))
+        self.assertTrue(goal.endswith(" DB_PASSWORD=[redacted] end"))
 
     def test_token_cut_in_text_without_whitespace_is_redacted_before_the_cut(self):
         token = "ghp_" + "Zq9" * 12
@@ -193,14 +192,10 @@ class HermesPluginTests(unittest.TestCase):
         self.assertNotIn("ghp_", goal)
         self.assertNotIn("Zq9", goal)
 
-    def test_redaction_patterns_match_titan(self):
-        from app.storage import traces
-
-        def spec(patterns):
-            return [(pattern.pattern, pattern.flags) for pattern in patterns]
-
-        self.assertEqual(spec(plugin._SECRET_VALUE_PATTERNS), spec(traces._SECRET_VALUE_PATTERNS))
-        self.assertEqual(plugin._REDACTED, traces._redact_sensitive_string("sk-abcdefghijkl"))
+    def test_detector_matches_titan(self):
+        from app.security.detector import redact_text
+        for value in ("sk-abcdefghijkl", "ordinary text", "password=hello123"):
+            self.assertEqual(plugin._redact(value), redact_text(value)[0])
 
     def test_text_within_the_limit_is_sent_unchanged(self):
         exact = "b" * plugin.MAX_TEXT_CHARS

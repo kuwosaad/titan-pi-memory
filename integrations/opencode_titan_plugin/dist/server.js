@@ -34,6 +34,130 @@ import { readFileSync } from "fs";
 import { dirname as dirname2, join as join3 } from "path";
 import { fileURLToPath } from "url";
 
+// src/secret_detector.ts
+var rules = [
+  ["private_key", new RegExp("-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----", "g")],
+  ["url_credentials", new RegExp("\\b[a-z][a-z0-9+.-]*://[^\\s/@:]+:[^\\s/@]+@[^\\s]+", "gi")],
+  ["slack_webhook", new RegExp("https://hooks\\.slack\\.com/services/[A-Za-z0-9/_-]+", "g")],
+  ["google", new RegExp("\\bAIza[A-Za-z0-9_-]{20,}\\b", "g")],
+  ["github", new RegExp("\\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,})\\b", "g")],
+  ["gitlab", new RegExp("\\bglpat-[A-Za-z0-9_-]{10,}\\b", "g")],
+  ["huggingface", new RegExp("\\bhf_[A-Za-z0-9]{10,}\\b", "g")],
+  ["sendgrid", new RegExp("\\bSG\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b", "g")],
+  ["twilio", new RegExp("\\bSK[0-9a-fA-F]{32}\\b", "g")],
+  ["telegram", new RegExp("\\b[0-9]{7,12}:[A-Za-z0-9_-]{30,}\\b", "g")],
+  ["aws_access", new RegExp("\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b", "g")],
+  ["slack", new RegExp("\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b", "g")],
+  ["npm", new RegExp("\\bnpm_[A-Za-z0-9]{20,}\\b", "g")],
+  ["notion", new RegExp("\\b(?:ntn_|secret_)[A-Za-z0-9]{12,}\\b", "g")],
+  ["api_key", new RegExp("\\bsk[-_][A-Za-z0-9_-]{8,}\\b", "g")],
+  ["jwt", new RegExp("\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b", "g")],
+  ["authorization", new RegExp("\\b(?:Bearer|Basic)\\s+(?!(?:authentication|authorization)\\b)[A-Za-z0-9._~+/=-]{8,}", "gi")],
+  ["credential", new RegExp(`(\\b(?:[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|client[_-]?key|private[_-]?key|token|secret|password|passphrase|credential|pwd)[A-Za-z0-9_-]*)["']?\\s*(?:[:=]|\\bis\\b)\\s*)(?!["']?\\[redacted\\])("[^"\\n]*"|'[^'\\n]*'|[^\\s"'\`,;}{\\[\\]]+)`, "gi")]
+];
+var token = new RegExp("(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]{20,}(?![A-Za-z0-9_+/=-])", "g");
+var card = new RegExp("(?<!\\d)(?:\\d[ -]?){13,19}(?!\\d)", "g");
+var hashContext = new RegExp("\\b(?:commit|sha(?:1|256|512)?|hash|checksum|digest)\\b", "i");
+var sensitive = new RegExp("(?:token|secret|password|api[_-]?key|auth|cookie|credential|private[_-]?key|access[_-]?key|client[_-]?key)", "i");
+var metric = new RegExp("^(?:(?:(?:input|output|prompt|completion|total|max|min)[_-]?)?tokens|tokens?[_-]?(?:count|usage|limit))$", "i");
+var structural = new RegExp("(?:^id$|_id$|_ids$|_hash$|_checksum$|(?:^|_)path$|^cwd$)", "i");
+var proseValue = new RegExp("^(?:important|required|necessary|needed|missing|unknown|known|correct|wrong|valid|invalid|secure|strong|weak|safe|unsafe|enabled|disabled|stored|set|empty|optional|public|private|protected|available|unavailable|configured|provided|supplied|managed|defined|saved|used|generated|expired|rotated|compromised|encrypted|hidden|exposed|not)$", "i");
+var BLOCKED = "[credential blocked]";
+function entropy(value) {
+  const counts = new Map;
+  for (const char of value)
+    counts.set(char, (counts.get(char) || 0) + 1);
+  let result = 0;
+  for (const n of counts.values()) {
+    const p = n / value.length;
+    result -= p * Math.log2(p);
+  }
+  return result;
+}
+function luhn(value) {
+  const digits = value.replace(/\D/g, "").split("").map(Number);
+  if (digits.length < 13 || digits.length > 19 || new Set(digits).size === 1)
+    return false;
+  let total = 0;
+  for (let i = 0;i < digits.length; i++) {
+    let digit = digits[digits.length - i - 1];
+    if (i % 2) {
+      digit *= 2;
+      if (digit > 9)
+        digit -= 9;
+    }
+    total += digit;
+  }
+  return total % 10 === 0;
+}
+function cleanText(input, checkEntropy = true) {
+  let count = 0;
+  let result = input;
+  for (const [kind, pattern] of rules)
+    result = result.replace(pattern, (...args) => {
+      if (kind === "credential" && /\bis\s*$/i.test(String(args[1])) && proseValue.test(String(args[2]).replace(/^["']|["'.,!?]+$/g, "")))
+        return String(args[0]);
+      count++;
+      return (kind === "credential" ? String(args[1]) : "") + "[REDACTED]";
+    });
+  result = result.replace(card, (match) => {
+    if (!luhn(match))
+      return match;
+    count++;
+    return "[REDACTED]";
+  });
+  if (checkEntropy)
+    result = result.replace(token, (match, offset, entire) => {
+      if (match.startsWith("/") || /(?:^|=)(?:\/|\.\/|\.\.\/)/.test(match) || "abcdefghijklmnopqrstuvwxyz".includes(match.toLowerCase()) || hashContext.test(entire.slice(Math.max(0, offset - 40), offset)))
+        return match;
+      const hex = /^[0-9a-f]+$/i.test(match);
+      if (hex && match.length >= 32 && entropy(match.toLowerCase()) >= 3 || !hex && match.length >= 20 && entropy(match) >= 4) {
+        count++;
+        return "[REDACTED]";
+      }
+      return match;
+    });
+  return { text: result, count };
+}
+function cleanValue(value, keyHint = "") {
+  if (typeof value === "string") {
+    const result2 = cleanText(value, !structural.test(keyHint));
+    return { value: result2.text, count: result2.count };
+  }
+  if (Array.isArray(value)) {
+    const results = value.map((item) => cleanValue(item, keyHint));
+    return { value: results.map((result2) => result2.value), count: results.reduce((sum, result2) => sum + result2.count, 0) };
+  }
+  if (value === null || typeof value !== "object")
+    return { value, count: 0 };
+  const result = {};
+  let count = 0;
+  for (const [key, item] of Object.entries(value)) {
+    if (!metric.test(key) && (key.toLowerCase() === "key" || sensitive.test(key)) && item !== null && item !== "" && item !== "[REDACTED]" && item !== "[redacted]" && item !== BLOCKED) {
+      result[key] = "[REDACTED]";
+      count++;
+    } else {
+      const nested = cleanValue(item, key);
+      result[key] = nested.value;
+      count += nested.count;
+    }
+  }
+  return { value: result, count };
+}
+function redact(value) {
+  const result = cleanValue(value);
+  return strictMode() && result.count ? BLOCKED : result.value;
+}
+function strictMode() {
+  return (process.env.TITAN_SECRET_MODE || "").trim().toLowerCase() === "strict";
+}
+function isBlocked(value) {
+  if (value === BLOCKED)
+    return true;
+  if (Array.isArray(value))
+    return value.some(isBlocked);
+  return value !== null && typeof value === "object" && Object.values(value).some(isBlocked);
+}
 // src/capture.ts
 import { chmodSync, closeSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from "fs";
 import { createHash, randomUUID } from "crypto";
@@ -45,37 +169,6 @@ var MAX_ARGS_SERIALIZED_CHARS = 4000;
 var MAX_DEDUPE_SESSIONS = 64;
 var MAX_SYNC_ATTEMPTS = 3;
 var batchSequence = 0;
-var SECRET_KEY_MARKERS = [
-  "token",
-  "secret",
-  "password",
-  "api_key",
-  "apikey",
-  "authorization",
-  "credential",
-  "cookie",
-  "client_key",
-  "clientkey",
-  "private_key",
-  "privatekey",
-  "access_key",
-  "accesskey"
-];
-var SECRET_PATTERNS = [
-  /\bsk[-_][A-Za-z0-9_-]{8,}\b/g,
-  /\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,})\b/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
-  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bnpm_[A-Za-z0-9]{20,}\b/g,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi,
-  /\b(?:Authorization|Proxy-Authorization)\s*[:=]\s*(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]+\b/gi,
-  /\bntn_[A-Za-z0-9]{12,}\b/g,
-  /\bsecret_[A-Za-z0-9]{12,}\b/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*\s*=\s*(?:[^\s'"`]+|'[^']*'|"[^"]*")/gi
-];
 function shouldSynchronize(event) {
   const type = String(event?.type || "");
   if (type === "session.idle")
@@ -112,30 +205,8 @@ function compact(value, limit = MAX_OUTPUT_CHARS) {
     return normalized;
   return `${normalized.slice(0, Math.max(0, limit - 3)).trimEnd()}...`;
 }
-function isSensitiveKey(key) {
-  const lowered = key.toLowerCase();
-  return lowered === "key" || SECRET_KEY_MARKERS.some((marker) => lowered.includes(marker));
-}
 function retryDelay(attempt) {
   return new Promise((resolve2) => setTimeout(resolve2, 25 * attempt));
-}
-function redactString(value) {
-  return SECRET_PATTERNS.reduce((current, pattern) => current.replace(pattern, "[REDACTED]"), value);
-}
-function redact(value, keyHint = "") {
-  if (isSensitiveKey(keyHint))
-    return "[REDACTED]";
-  if (typeof value === "string")
-    return redactString(value);
-  if (Array.isArray(value))
-    return value.map((item) => redact(item, keyHint));
-  if (!value || typeof value !== "object")
-    return value;
-  const result = {};
-  for (const [key, nested] of Object.entries(value)) {
-    result[key] = isSensitiveKey(key) ? "[REDACTED]" : redact(nested, key);
-  }
-  return result;
 }
 function resolveSessionId(event) {
   const properties = event?.properties || {};
@@ -167,13 +238,15 @@ function textParts(record) {
 `);
 }
 function eventBase(sessionId, eventId, eventType, payload) {
+  const safePayload = redact(payload);
+  const blocked = isBlocked(safePayload);
   return {
     session_id: sessionId,
     event_id: eventId,
-    event_type: eventType,
+    event_type: blocked ? "credential_blocked" : eventType,
     ts: new Date().toISOString(),
     schema_version: "v1",
-    payload: redact(payload)
+    payload: blocked ? { blocked: true } : safePayload
   };
 }
 function messageEvents(sessionId, records) {
@@ -295,8 +368,16 @@ function writeBatch(sessionId, events) {
   const sequence = String(batchSequence).padStart(6, "0");
   const target = join2(directory, `opencode-${sessionHash}-${createdAt}-${sequence}-${randomUUID()}.jsonl`);
   const temporary = join2(directory, `.opencode-${sessionHash}-${randomUUID()}.tmp`);
-  const contents = events.map((event) => `${JSON.stringify(redact(event))}
-`).join("");
+  const contents = events.map((event) => {
+    const cleaned = cleanValue(event);
+    const safe = cleaned.value;
+    if (strictMode() && (cleaned.count || isBlocked(safe)) && safe && typeof safe === "object" && !Array.isArray(safe)) {
+      return `${JSON.stringify({ ...safe, event_type: "credential_blocked", payload: { blocked: true } })}
+`;
+    }
+    return `${JSON.stringify(safe)}
+`;
+  }).join("");
   let fd;
   try {
     fd = openSync(temporary, "wx", 384);
