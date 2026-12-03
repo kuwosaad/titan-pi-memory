@@ -15,6 +15,7 @@ prune tools/release
 prune tools/scripts
 prune traces
 
+include requirements.lock.txt
 recursive-include tools/cli/onboarding_ui *
 
 exclude AGENTS.md

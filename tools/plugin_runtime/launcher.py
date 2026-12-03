@@ -180,13 +180,14 @@ def _install(cache, key, archive, marker):
     try:
         with _terminate_as_exit():
             print("Titan is preparing its private Python environment.", file=sys.stderr, flush=True)
-            venv.EnvBuilder(with_pip=True).create(location)
+            venv.EnvBuilder(with_pip=True, symlinks=os.name != "nt").create(location)
             python = _interpreter(location)
             code = location / "engine"
             with zipfile.ZipFile(archive) as bundle:
                 bundle.extractall(code)
             subprocess.run([str(python), "-I", "-m", "pip", "--disable-pip-version-check", "install", "--no-input",
-                            "-r", str(code / "requirements.txt")], stdout=sys.stderr, check=True)
+                            "--require-hashes", "--only-binary=:all:", "--no-deps", "-r", str(code / "requirements.lock.txt")], stdout=sys.stderr, check=True)
+            subprocess.run([str(python), "-I", "-m", "pip", "check"], stdout=sys.stderr, check=True)
             site = subprocess.check_output([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip()
             (Path(site) / "titan_engine.pth").write_text(str(code) + "\n", encoding="utf-8")
             subprocess.run([str(python), "-I", "-c", "import app, tools.cli.titan, mcp.server.fastmcp"], stdout=sys.stderr, check=True)

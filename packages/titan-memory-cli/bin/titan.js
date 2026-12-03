@@ -17,7 +17,7 @@ const runtimeHome = path.resolve(process.env.TITAN_RUNTIME_HOME || process.env.T
 const versionsDir = path.join(runtimeHome, 'versions');
 const versionDir = path.join(versionsDir, packageVersion);
 const runtimeScript = path.join(versionDir, 'tools', 'cli', 'titan.py');
-const requirementsPath = path.join(versionDir, 'requirements.txt');
+const requirementsPath = path.join(versionDir, 'requirements.lock.txt');
 const venvDir = path.join(versionDir, '.venv');
 const marketplaceDir = path.join(path.dirname(runtimeHome), 'codex-marketplace');
 const marketplaceSource = path.join(bundledRuntime, 'integrations', 'codex_titan_plugin');
@@ -61,8 +61,8 @@ function copyRecursive(source, destination) {
   }
 }
 
-function runChecked(command, args) {
-  const result = spawnSync(command, args, { stdio: 'inherit', env: process.env });
+function runChecked(command, args, stdio = 'inherit') {
+  const result = spawnSync(command, args, { stdio, env: process.env });
   if (result.error) fail(`Failed to run ${command}`, result.error);
   if (result.status !== 0) process.exit(result.status || 1);
 }
@@ -101,7 +101,9 @@ function ensureVenv() {
   const stamp = path.join(venvDir, `.titan-memory-cli-${packageVersion}`);
   if (!fs.existsSync(stamp)) {
     console.error('[titan-memory-cli] installing Python dependencies');
-    runChecked(py, ['-m', 'pip', 'install', '--quiet', '-r', requirementsPath]);
+    runChecked(py, ['-I', '-m', 'pip', '--disable-pip-version-check', 'install', '--quiet', '--no-input',
+      '--require-hashes', '--only-binary=:all:', '--no-deps', '-r', requirementsPath]);
+    runChecked(py, ['-I', '-m', 'pip', 'check'], ['ignore', 2, 2]);
     fs.writeFileSync(stamp, `${new Date().toISOString()}\n`, 'utf8');
   }
   return py;
