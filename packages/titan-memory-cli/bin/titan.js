@@ -61,8 +61,8 @@ function copyRecursive(source, destination) {
   }
 }
 
-function runChecked(command, args) {
-  const result = spawnSync(command, args, { stdio: 'inherit', env: process.env });
+function runChecked(command, args, stdio = 'inherit') {
+  const result = spawnSync(command, args, { stdio, env: process.env });
   if (result.error) fail(`Failed to run ${command}`, result.error);
   if (result.status !== 0) process.exit(result.status || 1);
 }
@@ -103,7 +103,7 @@ function ensureVenv() {
     console.error('[titan-memory-cli] installing Python dependencies');
     runChecked(py, ['-I', '-m', 'pip', '--disable-pip-version-check', 'install', '--quiet', '--no-input',
       '--require-hashes', '--only-binary=:all:', '--no-deps', '-r', requirementsPath]);
-    runChecked(py, ['-I', '-m', 'pip', 'check']);
+    runChecked(py, ['-I', '-m', 'pip', 'check'], ['ignore', 2, 2]);
     fs.writeFileSync(stamp, `${new Date().toISOString()}\n`, 'utf8');
   }
   return py;
