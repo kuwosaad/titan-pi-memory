@@ -64,6 +64,26 @@ jobs:
           python -m pip install --no-deps -e .
           python -m pip install pytest pytest-asyncio tomli
 
+      - name: Record local Ollama network activity
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        env:
+          TITAN_TEST_LOCAL_NETWORK_TRACE: ollama-connect.log
+        run: |
+          if ! command -v strace >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y strace
+          fi
+          python -m pytest -q -s tests/test_ollama_local_network.py | tee ollama-test.log
+
+      - name: Upload local Ollama network evidence
+        if: always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ollama-local-network
+          path: |
+            ollama-connect.log
+            ollama-test.log
+
       - name: Run tests
         run: python -m pytest -q
 
