@@ -350,9 +350,11 @@ def test_sqlite_counts_exclude_orphans_like_json(tmp_path):
     with sqlite3.connect(sqlite_path) as db:
         db.execute("UPDATE memories SET scene_id='missing' WHERE id='bad:0'")
     bad["scene_id"] = "missing"
-    (tmp_path / "memories.json").write_text(json.dumps([good, bad]))
+    (tmp_path / "memories.json").write_text(json.dumps([good]))
     (tmp_path / "scenes.json").write_text(json.dumps([scene()]))
     json_repo = JsonMemoryRepository(tmp_path / "memories.json")
+    json_repo.migrate_legacy_provenance()
+    (tmp_path / "memories.json").write_text(json.dumps([good, bad]))
     assert repo.get_memory_count() == json_repo.get_memory_count() == 1
     assert repo.get_memory_count("bad-session") == json_repo.get_memory_count("bad-session") == 0
     assert repo.list_memory_session_ids() == json_repo.list_memory_session_ids() == ["good-session"]
@@ -466,3 +468,40 @@ def test_codex_recovery_joined_messages_are_grounded_in_raw_events(tmp_path):
                                 for item in evidence["messages"]]),))
         db.execute("UPDATE memories SET provenance_user='First request\n\nFabricated'")
     assert any(item["reason"] == "ungrounded_quote" for item in verify_store(path)["failures"])
+
+
+def test_migration_rerun_after_partial_snapshot_is_safe(tmp_path):
+    # A second process that saw the flag missing must not crash on rows the
+    # first process already snapshotted.
+    path = tmp_path / "store.db"
+    repo = SqliteMemoryRepository(path)
+    SqliteSceneRepository(path).append_scenes([scene()])
+    repo.append_memories([memory()])
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM scenes")
+        db.execute("DELETE FROM metadata WHERE key='provenance_v1_migrated'")
+    SqliteMemoryRepository(path)
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM metadata WHERE key='provenance_v1_migrated'")
+    SqliteMemoryRepository(path)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT COUNT(*) FROM provenance_legacy_orphans").fetchone()[0] == 1
+
+
+def test_unmigrated_json_store_read_by_federation_keeps_legacy_rows(tmp_path):
+    from app.storage.memories import JsonMemoryRepository
+
+    path = tmp_path / "memories.json"
+    path.write_text(json.dumps([memory(None, id="old:0")]))
+    assert [item["id"] for item in JsonMemoryRepository(path).load_all_memories()] == ["old:0"]
+    assert not path.with_name(path.name + ".provenance-v1.json").exists()
+
+
+def test_verify_reads_rollback_journal_store_with_locks(tmp_path):
+    from app.storage import verify
+
+    path = tmp_path / "store.db"
+    SqliteMemoryRepository(path)
+    assert not verify._wal_mode(path)
+    assert verify_store(path)["failures"] == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["store.db"]
