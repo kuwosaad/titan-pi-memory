@@ -20,7 +20,7 @@ from typing import Any, Iterable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from titan_secret_detector import redact_text, sanitize, strict_mode
 
-from titan_grok_env import agent_home
+from titan_grok_env import agent_home, private_append, private_directory
 SOURCE = "grok"
 TEXT_LIMIT = 2000
 TOOL_LIMIT = 1000
@@ -325,11 +325,11 @@ def build_trace_events(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def append_trace_events(events: list[dict[str, Any]], trace_dir: Path) -> None:
-    trace_dir.mkdir(parents=True, exist_ok=True)
+    private_directory(trace_dir)
     for event in events:
         session_id = str(event.get("session_id") or "default")
         target = trace_dir / f"{_safe_session_filename(session_id)}.jsonl"
-        with target.open("a", encoding="utf-8") as handle:
+        with private_append(target) as handle:
             handle.write(json.dumps(sanitize(event)[0], ensure_ascii=True, sort_keys=True) + "\n")
 
 
@@ -344,7 +344,9 @@ def read_stdin_payload(stdin: Any = sys.stdin) -> dict[str, Any]:
 def main(stdin: Any = sys.stdin, stdout: Any = sys.stdout) -> int:
     try:
         payload = read_stdin_payload(stdin)
-        append_trace_events(build_trace_events(payload), agent_home() / "traces")
+        home = agent_home()
+        private_directory(home)
+        append_trace_events(build_trace_events(payload), home / "traces")
     except Exception:
         pass
     try:

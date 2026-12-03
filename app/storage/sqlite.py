@@ -8,7 +8,9 @@ architecture migration.
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import stat
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Optional
@@ -46,6 +48,26 @@ def connect_sqlite(path: Path, *, read_only: bool = False) -> sqlite3.Connection
             uri=True,
         )
     else:
+        # SQLite derives new journal and WAL modes from the database mode.
+        # Also repair pre-existing sidecars before SQLite can open them.
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            if not suffix:
+                flags |= os.O_CREAT
+            try:
+                fd = os.open(f"{path}{suffix}", flags, 0o600)
+            except FileNotFoundError:
+                if suffix:
+                    continue
+                raise
+            try:
+                if os.name == "posix":
+                    info = os.fstat(fd)
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+                        raise OSError("Refusing unsafe SQLite file")
+                    os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
         conn = sqlite3.connect(path, timeout=SQLITE_TIMEOUT_SECONDS)
     conn.execute(f"PRAGMA busy_timeout = {int(SQLITE_TIMEOUT_SECONDS * 1000)}")
     conn.execute("PRAGMA foreign_keys = ON")

@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { createHmac, randomUUID } from "node:crypto";
-import { appendFileSync, constants, realpathSync, chmodSync, mkdirSync, existsSync, copyFileSync, writeFileSync, readFileSync, openSync, readSync, fstatSync, closeSync } from "node:fs";
+import { appendFileSync, closeSync, constants, copyFileSync, existsSync, fchmodSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import { spawn, type ChildProcess, type SpawnOptionsWithoutStdio } from "node:child_process";
 import { request as httpRequest } from "node:http";
 
@@ -139,13 +139,53 @@ let onboardingInProgress = false;
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** Secure each directory we create, without following a link at its name. */
+function privateDirectory(directory: string): void {
+  const parent = dirname(directory);
+  if (parent !== directory) mkdirSync(parent, { recursive: true, mode: 0o700 });
+  try { mkdirSync(directory, { mode: 0o700 }); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  if (lstatSync(directory).isSymbolicLink()) throw new Error(`Refusing symbolic link: ${directory}`);
+  if (process.platform === "win32") return;
+  const fd = openSync(directory, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+  try {
+    const info = fstatSync(fd);
+    if (!info.isDirectory() || info.uid !== process.geteuid?.()) throw new Error(`Unsafe directory: ${directory}`);
+    if (process.platform !== "win32") fchmodSync(fd, 0o700);
+  } finally { closeSync(fd); }
+}
+
+function privateAppend(path: string, content: string): void {
+  const fd = openSync(path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW || 0), 0o600);
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.nlink !== 1 || (process.platform !== "win32" && info.uid !== process.geteuid?.())) throw new Error(`Refusing unsafe file: ${path}`);
+    if (process.platform !== "win32") fchmodSync(fd, 0o600);
+    appendFileSync(fd, content, "utf8");
+  } finally { closeSync(fd); }
+}
+
+function privateWrite(path: string, content: string): void {
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | (constants.O_NOFOLLOW || 0), 0o600);
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.nlink !== 1 || (process.platform !== "win32" && info.uid !== process.geteuid?.())) {
+      throw new Error(`Refusing unsafe file: ${path}`);
+    }
+    if (process.platform !== "win32") fchmodSync(fd, 0o600);
+    ftruncateSync(fd, 0);
+    writeFileSync(fd, content, "utf8");
+  } finally { closeSync(fd); }
+}
+
 /** Write a single trace event to the spool file (matches OpenCode format). */
 function writeSpoolEvent(
   eventType: string,
   payload: Record<string, unknown>,
 ): void {
   const target = resolve(SPOOL_DIR, `${sessionId}.jsonl`);
-  mkdirSync(dirname(target), { recursive: true });
+  privateDirectory(SPOOL_DIR);
 
   const safePayload = redact(payload);
   const blocked = isBlocked(safePayload);
@@ -158,9 +198,7 @@ function writeSpoolEvent(
     payload: blocked ? { blocked: true } : safePayload,
   };
 
-  appendFileSync(target, JSON.stringify(traceEvent) + "\n", {
-    encoding: "utf-8", mode: 0o600,
-  });
+  privateAppend(target, JSON.stringify(traceEvent) + "\n");
 }
 
 /** Append Titan server output to a log file without polluting the Pi TUI. */
@@ -168,12 +206,9 @@ function writeServerLog(stream: "stdout" | "stderr", message: string): void {
   const cleaned = message.trim();
   if (!cleaned) return;
   try {
-    mkdirSync(dirname(SERVER_LOG_PATH), { recursive: true });
-    appendFileSync(
-      SERVER_LOG_PATH,
-      `[${new Date().toISOString()}] ${stream}: ${cleaned}\n`,
-      "utf-8",
-    );
+    privateDirectory(TITAN_HOME);
+    privateDirectory(dirname(SERVER_LOG_PATH));
+    privateAppend(SERVER_LOG_PATH, `[${new Date().toISOString()}] ${stream}: ${cleaned}\n`);
   } catch {
     // Logging should never break Pi startup.
   }
@@ -253,8 +288,9 @@ async function resolveTitanPython(): Promise<string | null> {
 
 function ensurePiWorkspace(): void {
   const configDir = resolve(TITAN_HOME, "config");
-  mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  mkdirSync(SPOOL_DIR, { recursive: true, mode: 0o700 });
+  privateDirectory(TITAN_HOME);
+  privateDirectory(configDir);
+  privateDirectory(SPOOL_DIR);
 
   for (const filename of ["extraction_models.yaml", "embedding_models.yaml"]) {
     try {
@@ -262,10 +298,10 @@ function ensurePiWorkspace(): void {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
+    privateAppend(resolve(configDir, filename), "");
   }
   const envPath = resolve(TITAN_HOME, ".env");
-  appendFileSync(envPath, "", { mode: 0o600 });
-  chmodSync(envPath, 0o600);
+  privateAppend(envPath, "");
 }
 
 async function stopOwnedServer(): Promise<void> {
@@ -2117,7 +2153,7 @@ export default function titanPiExtension(pi: ExtensionAPI) {
             ctx.ui.notify(String(bundle.error), "warning");
             return;
           }
-          writeFileSync(outputPath, `${JSON.stringify(bundle, null, 2)}\n`, "utf-8");
+          privateWrite(outputPath, `${JSON.stringify(bundle, null, 2)}\n`);
           const patterns = Array.isArray(bundle.patterns) ? bundle.patterns.length : 0;
           const evidence = Array.isArray(bundle.evidence) ? bundle.evidence.length : 0;
           ctx.ui.notify(`Titan pattern bundle exported: ${outputPath}\nPatterns: ${patterns}; evidence: ${evidence}`, "info");

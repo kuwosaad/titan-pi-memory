@@ -653,7 +653,9 @@ def _repair_jsonl_tail_for_append(path: Path) -> None:
 
     if not path.exists() or path.stat().st_size == 0:
         return
-    with path.open("r+b") as handle:
+    from app.storage.permissions import open_private_append
+
+    with open_private_append(path) as handle:
         handle.seek(0, os.SEEK_END)
         end = handle.tell()
         handle.seek(end - 1)
@@ -690,7 +692,9 @@ def _append_jsonl_records(path: Path, records: List[Dict[str, Any]]) -> None:
         (json.dumps(record, default=str) + "\n").encode("utf-8")
         for record in records
     )
-    with path.open("ab+") as handle:
+    from app.storage.permissions import open_private_append
+
+    with open_private_append(path) as handle:
         handle.seek(0, os.SEEK_END)
         start = handle.tell()
         handle.write(payload)

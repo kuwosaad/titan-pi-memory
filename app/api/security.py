@@ -15,6 +15,8 @@ from pathlib import Path
 
 from starlette.responses import JSONResponse
 
+from app.storage.permissions import secure_directory
+
 
 def token_path(home: Path) -> Path:
     return home / "runtime" / "http-token"
@@ -49,7 +51,7 @@ def read_http_token(home: Path) -> str:
 def http_token(home: Path) -> str:
     """Return the per-workspace token, creating it atomically for concurrent servers."""
     path = token_path(home)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    secure_directory(path.parent)
     for _ in range(3):
         try:
             return read_http_token(home)

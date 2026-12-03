@@ -4,6 +4,7 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -100,11 +101,48 @@ def data_root() -> Path:
     return Path(raw).expanduser().resolve()
 
 
+def _private_directory(path: Path) -> None:
+    missing = []
+    current = path
+    while not current.exists():
+        if current.is_symlink():
+            raise OSError(f"Refusing symbolic link: {current}")
+        missing.append(current)
+        current = current.parent
+    if current.is_symlink():
+        raise OSError(f"Refusing symbolic link: {current}")
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+    if os.name != "posix":
+        return
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_DIRECTORY", 0))
+    try:
+        if os.name == "posix":
+            if os.fstat(fd).st_uid != os.geteuid():
+                raise OSError(f"Directory has another owner: {path}")
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+
+
+def _private_append(path: Path):
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        if os.name == "posix":
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+                raise OSError(f"Refusing unsafe file: {path}")
+            os.fchmod(fd, 0o600)
+        return os.fdopen(fd, "a+b", buffering=0)
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def runtime_dir(name: str | None = None) -> Path:
     safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in (name or agent_name()))
     path = data_root() / "runtime" / (safe or "claude-code")
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    _chmod_private(path, directory=True)
+    _private_directory(path)
     return path
 
 
@@ -114,14 +152,21 @@ def state_path(name: str | None = None) -> Path:
 
 def fallback_dir(name: str | None = None) -> Path:
     path = runtime_dir(name) / "fallback"
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    _chmod_private(path, directory=True)
+    _private_directory(path)
     return path
 
 
 def _chmod_private(path: Path, *, directory: bool = False) -> None:
     try:
-        path.chmod(0o700 if directory else 0o600)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            info = os.fstat(fd)
+            if (stat.S_ISREG(info.st_mode) and info.st_nlink != 1) or (os.name == "posix" and info.st_uid != os.geteuid()):
+                raise OSError(f"Refusing hard-linked file: {path}")
+            if os.name == "posix":
+                os.fchmod(fd, 0o700 if directory else 0o600)
+        finally:
+            os.close(fd)
     except OSError:
         pass
 
@@ -218,8 +263,7 @@ def _unlock_file(handle) -> None:
 @contextmanager
 def ownership_lock(name: str | None = None) -> Iterator[None]:
     path = runtime_dir(name) / "owner.lock"
-    with path.open("a+b") as handle:
-        _chmod_private(path)
+    with _private_append(path) as handle:
         _lock_file(handle, blocking=True)
         try:
             yield
@@ -232,8 +276,7 @@ def daemon_lease(name: str | None = None) -> Iterator[None]:
     """Hold the one-mutating-owner lease for the daemon's full lifetime."""
 
     path = runtime_dir(name) / "daemon.lease"
-    with path.open("a+b") as handle:
-        _chmod_private(path)
+    with _private_append(path) as handle:
         _lock_file(handle, blocking=False)
         try:
             yield
@@ -268,8 +311,7 @@ def spawn_daemon(
 ) -> subprocess.Popen[bytes]:
     root = runtime_dir(name)
     log_path = root / "daemon.log"
-    log = log_path.open("ab", buffering=0)
-    _chmod_private(log_path)
+    log = _private_append(log_path)
     env = os.environ.copy()
     env["TITAN_CLAUDE_DAEMON_TOKEN"] = token
     env["TITAN_AGENT_NAME"] = name

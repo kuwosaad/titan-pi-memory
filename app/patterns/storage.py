@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import ContextManager, Optional
 
 from app.storage.memories import _resolve_sqlite_path
+from app.storage.permissions import private_mkdir
 from app.storage.sqlite import sqlite_connection
 
 
@@ -25,5 +26,5 @@ def connect_pattern_db(db_path: Optional[Path] = None) -> ContextManager[sqlite3
     """Return a transactional pattern connection that closes on exit."""
 
     path = Path(db_path) if db_path is not None else resolve_pattern_db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    private_mkdir(path.parent)
     return sqlite_connection(path)

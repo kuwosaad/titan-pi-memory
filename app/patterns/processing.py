@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import ContextManager, List, Optional, Sequence
 
+from app.storage.permissions import private_mkdir
 from app.storage.sqlite_schema import ensure_pattern_tables
 
 from .models import PatternMiningRun, PatternMiningStatus, now_iso
@@ -33,7 +34,7 @@ class PatternProcessingLedger:
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        private_mkdir(self.db_path.parent)
         self._lock = threading.RLock()
         self._init_schema()
 

@@ -6,6 +6,7 @@ import fnmatch
 import json
 import os
 import re
+import stat
 import sys
 import time
 import uuid
@@ -378,18 +379,54 @@ def build_trace_events(
     ]
 
 
+def _private_dir(path: Path) -> None:
+    missing = []
+    parent = path
+    while not parent.exists():
+        if parent.is_symlink():
+            raise OSError(f"Refusing symbolic link: {parent}")
+        missing.append(parent)
+        parent = parent.parent
+    if parent.is_symlink():
+        raise OSError(f"Refusing symbolic link: {parent}")
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+    if os.name != "posix":
+        return
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(f"Not a directory: {path}")
+        if os.name == "posix":
+            if os.fstat(fd).st_uid != os.geteuid():
+                raise OSError(f"Directory has another owner: {path}")
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+
+
+def _private_file(path: Path, flags: int) -> int:
+    truncate = bool(flags & os.O_TRUNC)
+    flags &= ~os.O_TRUNC
+    fd = os.open(path, flags | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        if os.name == "posix":
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+                raise OSError(f"Refusing unsafe file: {path}")
+            os.fchmod(fd, 0o600)
+        if truncate:
+            os.ftruncate(fd, 0)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 @contextmanager
 def _interprocess_lock(path: Path, timeout_seconds: float = 2.0) -> Iterator[None]:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        path.parent.chmod(0o700)
-    except OSError:
-        pass
-    with path.open("a+b") as handle:
-        try:
-            path.chmod(0o600)
-        except OSError:
-            pass
+    _private_dir(path.parent)
+    with os.fdopen(_private_file(path, os.O_RDWR | os.O_APPEND), "a+b") as handle:
         if fcntl is not None:
             deadline = time.monotonic() + timeout_seconds
             while True:
@@ -432,11 +469,7 @@ def _interprocess_lock(path: Path, timeout_seconds: float = 2.0) -> Iterator[Non
 def append_trace_events(events: list[dict[str, Any]], trace_dir: Path) -> None:
     if not events:
         return
-    trace_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        trace_dir.chmod(0o700)
-    except OSError:
-        pass
+    _private_dir(trace_dir)
     lock_path = trace_dir / ".claude-hook.lock"
     with _interprocess_lock(lock_path):
         grouped: dict[Path, list[str]] = {}
@@ -445,16 +478,13 @@ def append_trace_events(events: list[dict[str, Any]], trace_dir: Path) -> None:
             target = trace_dir / f"{_safe_session_filename(session_id)}.jsonl"
             grouped.setdefault(target, []).append(json.dumps(sanitize_value(event), ensure_ascii=True, sort_keys=True) + "\n")
         for target, lines in grouped.items():
-            descriptor = os.open(target, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+            descriptor = _private_file(target, os.O_APPEND | os.O_WRONLY)
             try:
                 os.write(descriptor, "".join(lines).encode("utf-8"))
                 os.fsync(descriptor)
             finally:
                 os.close(descriptor)
-            try:
-                target.chmod(0o600)
-            except OSError:
-                pass
+
 
 
 def _split_options(value: str) -> list[str]:
@@ -497,12 +527,9 @@ def _suppression_marker(trace_dir: Path, session_id: str) -> Path:
 
 def _set_suppressed(trace_dir: Path, session_id: str) -> None:
     marker = _suppression_marker(trace_dir, session_id)
-    marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        marker.parent.chmod(0o700)
-    except OSError:
-        pass
-    descriptor = os.open(marker, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+    _private_dir(trace_dir)
+    _private_dir(marker.parent)
+    descriptor = _private_file(marker, os.O_TRUNC | os.O_WRONLY)
     os.close(descriptor)
 
 
@@ -561,16 +588,13 @@ def _prune_expired_traces(
             except OSError:
                 continue
 
-        descriptor = os.open(marker, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+        descriptor = _private_file(marker, os.O_TRUNC | os.O_WRONLY)
         try:
             os.write(descriptor, f"{current}\n".encode("ascii"))
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
-        try:
-            marker.chmod(0o600)
-        except OSError:
-            pass
+
 
 
 def _runtime_available(env: dict[str, str]) -> bool:

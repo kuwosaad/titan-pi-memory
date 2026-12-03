@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, ContextManager, List, Optional, Sequence
 
+from app.storage.permissions import private_mkdir
 from app.storage.sqlite_schema import ensure_pattern_tables
 from app.storage.sqlite import sqlite_connection
 from app.runtime.read_cache import bump_store_version
@@ -43,7 +44,7 @@ class PatternStore:
         self.db_path = db_path
         self._read_only = not initialize
         if initialize:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            private_mkdir(self.db_path.parent)
         self._lock = threading.RLock()
         if initialize:
             self._init_schema()

@@ -2,6 +2,7 @@
 # Install Titan Memory for Grok: prepare agent home + symlink plugin.
 # Does NOT rewrite ~/.grok/config.toml (use the install task / manual patch for that).
 set -euo pipefail
+umask 077
 
 PLUGIN_SRC="$(cd "$(dirname "$0")/.." && pwd)"
 PLUGIN_DIR="${GROK_HOME:-${HOME}/.grok}/plugins"

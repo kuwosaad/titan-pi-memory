@@ -28,7 +28,7 @@ from typing import Any
 from uuid import uuid4
 
 
-from titan_grok_env import DEFAULT_AGENT, runtime_env
+from titan_grok_env import DEFAULT_AGENT, private_directory, runtime_env
 
 
 def _load_env_file(path: Path) -> None:
@@ -51,7 +51,7 @@ def bootstrap_grok_runtime(agent: str = DEFAULT_AGENT) -> Path:
         del os.environ[key]
     os.environ.update(isolated)
     home = Path(os.environ["TITAN_HOME"])
-    home.mkdir(parents=True, exist_ok=True)
+    private_directory(home)
     _load_env_file(home / ".env")
     extraction = home / "config" / "extraction_models.yaml"
     embedding = home / "config" / "embedding_models.yaml"
