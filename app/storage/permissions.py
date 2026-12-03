@@ -147,7 +147,7 @@ def secure_directory(path: Path) -> None:
 
 def open_private_append(path: Path):
     """Open a private append/read file without following its final symlink."""
-    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags, 0o600)
     try:
         if os.name == "posix":

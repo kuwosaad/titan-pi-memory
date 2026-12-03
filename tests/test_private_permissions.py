@@ -361,3 +361,20 @@ def test_packaged_runtime_marker_avoids_scanning_unchanged_cache(tmp_path):
         assert scan.call_count == 1
         assert secure_cached_tree(cache, force=True) == []
         assert scan.call_count == 2
+
+
+def test_private_append_opens_in_binary_mode_on_windows(tmp_path, monkeypatch):
+    from app.storage import permissions
+
+    real_open = os.open
+    seen = []
+    monkeypatch.setattr(permissions.os, "O_BINARY", 1 << 30, raising=False)
+
+    def fake_open(path, flags, *args, **kwargs):
+        seen.append(flags)
+        return real_open(path, flags & ~(1 << 30), *args, **kwargs)
+
+    monkeypatch.setattr(permissions.os, "open", fake_open)
+    with permissions.open_private_append(tmp_path / "events.jsonl") as handle:
+        handle.write(b"line\n")
+    assert seen and seen[0] & (1 << 30)
