@@ -62,7 +62,7 @@ os.environ.setdefault("TITAN_BASE_DIR", str(TITAN_HOME))
 
 from app.runtime.mcp_tools import CORE_MCP_TOOLS
 from app.storage.models import TracePacketRequest
-from app.storage.permissions import private_mkdir, private_tree, secure_directory
+from app.storage.permissions import private_mkdir, private_tree, repair_private_tree, secure_directory
 from tools.cli import titan_voice as voice
 from tools.opencode.install_plugin import InstallScope, install_opencode_plugin
 
@@ -130,11 +130,11 @@ def bootstrap_agent_home(agent: Optional[str] = None) -> Path:
         secure_directory(TITAN_HOME)
         if agent:
             secure_directory(TITAN_HOME / "agents")
-        shared_issues = private_tree(TITAN_HOME / ".env", repair=True)
+        shared_issues = repair_private_tree(TITAN_HOME / ".env")
         if shared_issues:
             raise OSError("Cannot secure Titan data: " + "; ".join(shared_issues))
     secure_directory(agent_home)
-    issues = private_tree(agent_home, repair=True)
+    issues = repair_private_tree(agent_home)
     if issues:
         raise OSError("Cannot secure Titan data: " + "; ".join(issues))
 

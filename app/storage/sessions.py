@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from app.runtime.context import get_runtime_context
-from app.storage.permissions import open_private_append, private_mkdir, private_tree
+from app.storage.permissions import open_private_append, private_mkdir, repair_private_tree
 
 try:
     import fcntl
@@ -203,7 +203,7 @@ def ensure_dirs() -> None:
             info = directory.lstat()
             identity = (str(directory), info.st_dev, info.st_ino)
             if identity not in _SECURED_TREES:
-                issues = private_tree(directory, repair=True)
+                issues = repair_private_tree(directory)
                 if issues:
                     raise OSError("Cannot secure Titan data: " + "; ".join(issues))
                 _SECURED_TREES.add(identity)

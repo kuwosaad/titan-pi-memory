@@ -259,20 +259,47 @@ def test_general_doctor_continues_when_acl_check_is_unavailable(tmp_path, capsys
     assert "Windows ACLs have not been verified" in capsys.readouterr().out
 
 
-def test_repair_refuses_symlinked_parent_without_modifying_outside(tmp_path):
+def test_repair_resolves_symlinked_parent_but_never_follows_a_linked_root(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir(mode=0o755)
     data = outside / "data"
     data.mkdir(mode=0o755)
     secret = data / "secret"
-    secret.write_text("outside")
+    secret.write_text("private")
     secret.chmod(0o644)
     link = tmp_path / "parent-link"
     link.symlink_to(outside, target_is_directory=True)
-    issues = private_tree(link / "data", repair=True)
-    assert issues
-    assert mode(data) == 0o755
-    assert mode(secret) == 0o644
+    # A home under a linked parent (such as a linked home directory) is repaired.
+    assert private_tree(link / "data", repair=True) == []
+    assert mode(data) == 0o700
+    assert mode(secret) == 0o600
+    target = tmp_path / "target"
+    target.mkdir(mode=0o755)
+    (tmp_path / "root-link").symlink_to(target, target_is_directory=True)
+    assert any("symbolic link" in issue for issue in private_tree(tmp_path / "root-link", repair=True))
+    assert mode(target) == 0o755
+
+
+def test_setup_tolerates_linked_env_and_home_under_linked_parent(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    dotfiles = tmp_path / "dotfiles.env"
+    dotfiles.write_text("PRIVATE=1")
+    dotfiles.chmod(0o644)
+    linked_parent = tmp_path / "linked"
+    linked_parent.symlink_to(real, target_is_directory=True)
+    home = linked_parent / ".titan"
+    home.mkdir(mode=0o755)
+    (home / ".env").symlink_to(dotfiles)
+    runtime = home / "runtime" / ".venv" / "bin"
+    runtime.mkdir(parents=True)
+    (runtime / "python").symlink_to(dotfiles)
+    with patch.object(titan, "TITAN_HOME", home), patch.object(titan, "_explicit_titan_home", None):
+        assert titan.bootstrap_agent_home("opencode") == home / "agents" / "opencode"
+    with patch.object(titan, "TITAN_HOME", home), patch.object(titan, "_explicit_titan_home", str(home)):
+        assert titan.bootstrap_agent_home() == home
+    assert mode(real / ".titan") == 0o700
+    assert mode(dotfiles) == 0o644  # Links are never followed or modified.
 
 
 def test_data_repair_runs_once_per_root_and_handles_another_root(tmp_path):
@@ -283,7 +310,7 @@ def test_data_repair_runs_once_per_root_and_handles_another_root(tmp_path):
     second = tmp_path / "second"
     with patch.dict(os.environ, {"TITAN_BASE_DIR": str(first)}, clear=False):
         importlib.reload(sessions)
-        with patch.object(sessions, "private_tree", wraps=sessions.private_tree) as inspect:
+        with patch.object(sessions, "repair_private_tree", wraps=sessions.repair_private_tree) as inspect:
             sessions.ensure_dirs()
             sessions.ensure_dirs()
             assert inspect.call_count == 2

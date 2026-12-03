@@ -17,6 +17,10 @@ def private_tree(root: Path, *, repair: bool = False) -> list[str]:
     because installed runtime binaries need them.
     """
     root = Path(os.path.abspath(Path(root).expanduser()))
+    if root.name:
+        # Follow links the user configured above the tree (such as a linked
+        # home directory) once, up front; the root itself is never followed.
+        root = Path(os.path.realpath(root.parent)) / root.name
     issues: list[str] = []
     if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
         return [] if repair else [f"{root}: POSIX permission checks are unavailable on this platform"]
@@ -90,6 +94,18 @@ def private_tree(root: Path, *, repair: bool = False) -> list[str]:
     finally:
         os.close(parent_fd)
     return issues
+
+
+LINK_ISSUE = "symbolic link (not followed)"
+
+
+def repair_private_tree(root: Path) -> list[str]:
+    """Repair a private tree and return blocking problems.
+
+    Symbolic links are skipped rather than followed, so they are not a reason
+    to refuse to start (a linked ``.env`` or a runtime's ``bin/python``).
+    """
+    return [issue for issue in private_tree(root, repair=True) if not issue.endswith(LINK_ISSUE)]
 
 
 def private_mkdir(path: Path) -> None:
@@ -169,8 +185,7 @@ def secure_cached_tree(root: Path, *, force: bool = False) -> list[str]:
                 os.close(fd)
         except FileNotFoundError:
             pass
-    issues = [issue for issue in private_tree(root, repair=True)
-              if not issue.endswith("symbolic link (not followed)")]
+    issues = repair_private_tree(root)
     if issues:
         return issues
     fd, temporary = tempfile.mkstemp(prefix=".permissions-", dir=root)
