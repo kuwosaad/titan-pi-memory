@@ -1,3 +1,5 @@
+import { cleanValue, redact, isBlocked, strictMode } from "./secret_detector"
+export { redact } from "./secret_detector"
 import { namespaceEnvironment } from "./namespace"
 import { chmodSync, closeSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
@@ -12,25 +14,6 @@ const MAX_ARGS_SERIALIZED_CHARS = 4000
 const MAX_DEDUPE_SESSIONS = 64
 const MAX_SYNC_ATTEMPTS = 3
 let batchSequence = 0
-const SECRET_KEY_MARKERS = [
-  "token", "secret", "password", "api_key", "apikey", "authorization", "credential", "cookie",
-  "client_key", "clientkey", "private_key", "privatekey", "access_key", "accesskey",
-]
-const SECRET_PATTERNS = [
-  /\bsk[-_][A-Za-z0-9_-]{8,}\b/g,
-  /\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,})\b/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
-  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bnpm_[A-Za-z0-9]{20,}\b/g,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi,
-  /\b(?:Authorization|Proxy-Authorization)\s*[:=]\s*(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]+\b/gi,
-  /\bntn_[A-Za-z0-9]{12,}\b/g,
-  /\bsecret_[A-Za-z0-9]{12,}\b/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*\s*=\s*(?:[^\s'"`]+|'[^']*'|"[^"]*")/gi,
-]
 
 type CaptureClient = {
   session?: {
@@ -73,29 +56,8 @@ export function compact(value: unknown, limit = MAX_OUTPUT_CHARS): string {
   return `${normalized.slice(0, Math.max(0, limit - 3)).trimEnd()}...`
 }
 
-function isSensitiveKey(key: string): boolean {
-  const lowered = key.toLowerCase()
-  return lowered === "key" || SECRET_KEY_MARKERS.some((marker) => lowered.includes(marker))
-}
-
 function retryDelay(attempt: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 25 * attempt))
-}
-
-function redactString(value: string): string {
-  return SECRET_PATTERNS.reduce((current, pattern) => current.replace(pattern, "[REDACTED]"), value)
-}
-
-export function redact(value: unknown, keyHint = ""): unknown {
-  if (isSensitiveKey(keyHint)) return "[REDACTED]"
-  if (typeof value === "string") return redactString(value)
-  if (Array.isArray(value)) return value.map((item) => redact(item, keyHint))
-  if (!value || typeof value !== "object") return value
-  const result: AnyRecord = {}
-  for (const [key, nested] of Object.entries(value as AnyRecord)) {
-    result[key] = isSensitiveKey(key) ? "[REDACTED]" : redact(nested, key)
-  }
-  return result
 }
 
 function resolveSessionId(event: AnyRecord): string {
@@ -134,13 +96,15 @@ function textParts(record: AnyRecord): string {
 }
 
 export function eventBase(sessionId: string, eventId: string, eventType: string, payload: AnyRecord): AnyRecord {
+  const safePayload = redact(payload)
+  const blocked = isBlocked(safePayload)
   return {
     session_id: sessionId,
     event_id: eventId,
-    event_type: eventType,
+    event_type: blocked ? "credential_blocked" : eventType,
     ts: new Date().toISOString(),
     schema_version: "v1",
-    payload: redact(payload),
+    payload: blocked ? { blocked: true } : safePayload,
   }
 }
 
@@ -253,7 +217,14 @@ export function writeBatch(sessionId: string, events: AnyRecord[]): void {
   const sequence = String(batchSequence).padStart(6, "0")
   const target = join(directory, `opencode-${sessionHash}-${createdAt}-${sequence}-${randomUUID()}.jsonl`)
   const temporary = join(directory, `.opencode-${sessionHash}-${randomUUID()}.tmp`)
-  const contents = events.map((event) => `${JSON.stringify(redact(event))}\n`).join("")
+  const contents = events.map((event) => {
+    const cleaned = cleanValue(event)
+    const safe = cleaned.value
+    if (strictMode() && (cleaned.count || isBlocked(safe)) && safe && typeof safe === "object" && !Array.isArray(safe)) {
+      return `${JSON.stringify({ ...safe, event_type: "credential_blocked", payload: { blocked: true } })}\n`
+    }
+    return `${JSON.stringify(safe)}\n`
+  }).join("")
   let fd: number | undefined
   try {
     fd = openSync(temporary, "wx", 0o600)

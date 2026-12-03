@@ -48,7 +48,7 @@ class PiExtensionContractTests(unittest.TestCase):
             self.assertIn("params.session_id", surface)
 
     def test_tool_outputs_remain_compact(self):
-        self.assertIn("compactText(JSON.stringify(input), 500)", self.source)
+        self.assertIn("compactText(input, 500)", self.source)
         self.assertIn("compactText(extractTextContent(event.content), 1000)", self.source)
 
     def test_query_surfaces_explain_abstention_consistently(self):

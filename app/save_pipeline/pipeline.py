@@ -29,6 +29,7 @@ from string import Template
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from uuid import uuid4
 
+from app.security.detector import sanitize, strict_mode
 from app.embedding.embedder import embed
 from app.save_pipeline.extraction.adapters import get_extraction_adapter, get_extraction_adapter_with_config
 from app.save_pipeline.extraction.extractor import (
@@ -145,6 +146,12 @@ def run_memory_pipeline_outcome(
 ) -> Dict[str, Any]:
     if derivation_version is not None and (not isinstance(derivation_version, str) or not derivation_version.strip() or scene is None):
         raise ValueError("derivation_version requires a nonempty string and an original scene")
+
+    # Protect direct callers and their scene before extraction, embedding, or
+    # persistence. Keep IDs intact so lineage still points at the source event.
+    cleaned_input, input_findings = sanitize([user_text, assistant_text])
+    user_text, assistant_text = cleaned_input
+
     if scene is None:
         # A direct call can supply conversation text as partial scene evidence.
         # IDs, when supplied, must address real events in this session.
@@ -171,6 +178,25 @@ def run_memory_pipeline_outcome(
             extraction_user_text=user_text, extraction_assistant_text=assistant_text,
             ts=datetime.now().astimezone().isoformat(),
         )
+
+    scene_findings = {}
+    if scene is not None:
+        scene_fields = {
+            "raw_events": scene.raw_events,
+            "messages": [item.model_dump() for item in scene.messages],
+            "tool_calls": [item.model_dump() for item in scene.tool_calls],
+            "extraction_user_text": scene.extraction_user_text,
+            "extraction_assistant_text": scene.extraction_assistant_text,
+        }
+        safe_fields, scene_findings = sanitize(scene_fields)
+        safe_fields["messages"] = [SceneMessage(**item) for item in safe_fields["messages"]]
+        from app.storage.models import SceneToolCall
+        safe_fields["tool_calls"] = [SceneToolCall(**item) for item in safe_fields["tool_calls"]]
+        scene = scene.model_copy(update=safe_fields)
+    if (input_findings or scene_findings) and strict_mode():
+        return {"records": [], "fallback_used": False, "skipped_low_signal": True,
+                "skip_reason": "credential_blocked"}
+
     # Core save stage: extract -> embed -> persist memory records.
     # Raw-fragment fallback is a legacy opt-in. Ingestion always disables it;
     # valid empty extraction is authoritative and provider failures are retried.
@@ -197,6 +223,15 @@ def run_memory_pipeline_outcome(
     if not extracted and fallback_enabled and worthiness["allow_fallback"]:
         extracted = build_safe_fallback_memories(user_text, assistant_text)
         fallback_used = bool(extracted)
+
+    # The model may emit a credential even when its input was clean. Scan all
+    # output fields, including evidence, before deduplication or embedding.
+    safe_extracted = []
+    for memory in extracted:
+        cleaned, findings = sanitize(memory)
+        if not (findings and strict_mode()):
+            safe_extracted.append(cleaned)
+    extracted = safe_extracted
 
     if existing_text_hashes is not None and extracted:
         deduped: List[Dict[str, Any]] = []
@@ -2338,6 +2373,14 @@ def handle_trace_packet(req: TracePacketRequest) -> Dict[str, Any]:
     # Compatibility bridge: converts legacy trace packets into TraceEvent.
     ensure_dirs()
     session_id = req.session_id or "trace"
+
+    if strict_mode() and sanitize(req.model_dump())[1]:
+        event = TraceEvent(session_id=session_id, event_id=req.event_id or uuid4().hex,
+                           event_type="credential_blocked", payload={"blocked": True}, schema_version="v1")
+        append_trace({"blocked": True})
+        ingest_result = ingest_trace_event(event)
+        return {"session_id": session_id, "memory_status": "blocked", "recap": "Credential blocked.",
+                "stored": False, "store_reason": "credential_blocked", "ingest": ingest_result}
 
     append_trace(
         {

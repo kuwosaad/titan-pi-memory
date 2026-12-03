@@ -54,6 +54,7 @@
     "tools/opencode/install_plugin.py",
     "tools/cli/onboarding_ui/",
     "tools/pi_extension/index.ts",
+    "tools/pi_extension/secret_detector.ts",
     "tools/pi_extension/titan_engine.zip",
     "tools/pi_extension/titan_runtime.py",
     "tools/pi_extension/server.py",

@@ -244,9 +244,24 @@ back to the right store and scene.
 > [!IMPORTANT]
 > **Local storage does not mean offline processing.** With cloud extraction,
 > captured content is sent to that provider. With cloud embeddings, memory/query
-> text is sent to the embedding provider. Capture scope and redaction vary by
-> adapter; consult its privacy guide. Local Ollama backends are configurable for
+> text is sent to the embedding provider. Capture scope varies by adapter;
+> consult its privacy guide. Local Ollama backends are configurable for
 > both roles.
+
+Titan detects common credential formats, credential-shaped fields and some
+high-entropy strings before capture and after extraction. It replaces detected
+values with `[redacted]`; it cannot detect every secret or other sensitive data.
+To block an entire capture when a credential is detected, set
+`TITAN_SECRET_MODE=strict` in the environment **before starting the agent and
+Titan**. Strict mode also drops extracted memories that contain detections.
+
+Run `titan scan` to count possible credentials in the current agent's store,
+or `titan scan --all` for the default agent directories. The scan reads memory,
+scene, pattern and trace files without displaying matched values or editing the
+store. Counts describe occurrences, so repeated evidence can be counted more
+than once. Custom active database and spool paths are included; other agents'
+custom paths are not discovered automatically. Review findings locally and do
+not treat a clean scan as proof that a store has no secrets.
 
 Capture and extraction are separate steps. A connected plugin does not guarantee
 that new memories are being extracted: missing credentials, unavailable models,

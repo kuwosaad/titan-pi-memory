@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from app.security.detector import sanitize, strict_mode
+
 from .sessions import TRACES_DIR, atomic_write_text, ensure_dirs, interprocess_lock, read_json, write_json
 
 
@@ -31,27 +33,6 @@ PENDING_USER_MESSAGES_FILE = TRACES_DIR / "pending_user_messages.json"
 _TRACE_ROOT = TRACES_DIR
 
 _LOCK = threading.RLock()
-_SECRET_KEY_MARKERS = ("token", "secret", "password", "api_key", "apikey", "auth", "authorization", "cookie")
-_SECRET_VALUE_PATTERNS = (
-    re.compile(r"\bsk[-_][A-Za-z0-9_-]{8,}\b"),
-    re.compile(r"\bntn_[A-Za-z0-9]{12,}\b"),
-    re.compile(r"\bsecret_[A-Za-z0-9]{12,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
-    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
-    re.compile(r"\bBearer\s+[A-Za-z0-9._-]{8,}\b", re.IGNORECASE),
-    re.compile(
-        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
-        re.DOTALL,
-    ),
-    re.compile(
-        r"\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*\s*=\s*(?:[^\s'\"]+|'[^']*'|\"[^\"]*\")",
-        re.IGNORECASE,
-    ),
-)
 
 
 def refresh_trace_paths() -> None:
@@ -93,35 +74,12 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _looks_sensitive_key(key: str) -> bool:
-    lowered = key.lower()
-    return any(marker in lowered for marker in _SECRET_KEY_MARKERS)
-
-
-def _redact_sensitive_string(value: str, key_hint: Optional[str] = None) -> str:
-    if key_hint and _looks_sensitive_key(key_hint):
-        return "[redacted]"
-
-    redacted = value
-    for pattern in _SECRET_VALUE_PATTERNS:
-        redacted = pattern.sub("[redacted]", redacted)
-    return redacted
-
-
 def sanitize_trace_value(value: Any, key_hint: Optional[str] = None) -> Any:
-    if isinstance(value, dict):
-        sanitized: Dict[str, Any] = {}
-        for key, nested in value.items():
-            if _looks_sensitive_key(str(key)):
-                sanitized[key] = "[redacted]"
-            else:
-                sanitized[key] = sanitize_trace_value(nested, key_hint=str(key))
-        return sanitized
-    if isinstance(value, list):
-        return [sanitize_trace_value(item, key_hint=key_hint) for item in value]
-    if isinstance(value, str):
-        return _redact_sensitive_string(value, key_hint=key_hint)
-    return value
+    # Retain the public helper for callers; all detection lives in one module.
+    if key_hint:
+        result, _ = sanitize({key_hint: value})
+        return result[key_hint]
+    return sanitize(value)[0]
 
 
 def load_traces() -> List[Dict[str, Any]]:
@@ -134,7 +92,10 @@ def append_trace(trace: Dict[str, Any]) -> None:
     refresh_trace_paths()
     ensure_dirs()
     traces = load_traces()
-    traces.append({"ts": now_iso(), **sanitize_trace_value(trace)})
+    cleaned, findings = sanitize(trace)
+    if findings and strict_mode():
+        cleaned = {"blocked": True}
+    traces.append({"ts": now_iso(), **cleaned})
     write_json(TRACE_FILE, traces)
 
 
@@ -673,13 +634,16 @@ def _normalize_event_record(event: Dict[str, Any], seq: int) -> Dict[str, Any]:
     event_id = str(event.get("event_id") or "")
     if not session_id or not event_id:
         raise ValueError("session_id and event_id are required for event ingest")
+    payload, findings = sanitize(event.get("payload") or {})
+    if findings and strict_mode():
+        payload = {"blocked": True}
     return {
         "seq": seq,
         "ts": event.get("ts") or now_iso(),
         "session_id": session_id,
         "event_id": event_id,
-        "event_type": event.get("event_type") or "unknown",
-        "payload": sanitize_trace_value(event.get("payload") or {}),
+        "event_type": "credential_blocked" if findings and strict_mode() else event.get("event_type") or "unknown",
+        "payload": payload,
         "schema_version": event.get("schema_version") or "v1",
     }
 

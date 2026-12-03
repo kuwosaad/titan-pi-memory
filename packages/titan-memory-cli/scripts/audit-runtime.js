@@ -30,6 +30,7 @@ const requiredRuntimeFiles = [
   'integrations/claude_titan_plugin/scripts/titan_claude_launcher.py',
   'integrations/claude_titan_plugin/scripts/titan_runtime.py',
   'integrations/hermes_titan_plugin/__init__.py',
+  'integrations/hermes_titan_plugin/titan_secret_detector.py',
   'integrations/hermes_titan_plugin/titan_runtime.py',
   'requirements.lock.txt',
   'integrations/hermes_titan_plugin/plugin.yaml',

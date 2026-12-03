@@ -10,6 +10,8 @@ from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
 
+from .titan_secret_detector import redact_text, sanitize, strict_mode
+
 
 LOGGER = logging.getLogger(__name__)
 MAX_TEXT_CHARS = 12_000
@@ -18,29 +20,7 @@ MAX_PENDING_TURNS = 64
 POLICY_VETO = "blocked_by_plugin_pre_llm_call"
 _PARTIAL_TRAILING_TOKEN = re.compile(r"\s\S*\Z")
 _REDACTED = "[redacted]"
-# Copy of Titan's credential patterns (app/storage/traces.py). The plugin is
-# installed on its own and cannot import Titan, so they are duplicated here and
-# kept in sync by tests/test_hermes_plugin.py.
-_SECRET_VALUE_PATTERNS = (
-    re.compile(r"\bsk[-_][A-Za-z0-9_-]{8,}\b"),
-    re.compile(r"\bntn_[A-Za-z0-9]{12,}\b"),
-    re.compile(r"\bsecret_[A-Za-z0-9]{12,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
-    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
-    re.compile(r"\bBearer\s+[A-Za-z0-9._-]{8,}\b", re.IGNORECASE),
-    re.compile(
-        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
-        re.DOTALL,
-    ),
-    re.compile(
-        r"\b[A-Z][A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*\s*=\s*(?:[^\s'\"]+|'[^']*'|\"[^\"]*\")",
-        re.IGNORECASE,
-    ),
-)
+
 
 
 def _message_text(message):
@@ -60,9 +40,7 @@ def _message_text(message):
 
 
 def _redact(text):
-    for pattern in _SECRET_VALUE_PATTERNS:
-        text = pattern.sub(_REDACTED, text)
-    return text
+    return redact_text(text)[0]
 
 
 def _bounded(text):
@@ -172,8 +150,13 @@ def register(ctx):
             return
         if not isinstance(turn_id, str) or not turn_id.strip():
             return
-        goal = _bounded(_message_text(user_message))
-        outcome = _bounded(_message_text(assistant_response))
+        raw_goal = _message_text(user_message)
+        raw_outcome = _message_text(assistant_response)
+        if strict_mode() and sanitize([raw_goal, raw_outcome])[1]:
+            goal = outcome = "[credential blocked]"
+        else:
+            goal = _bounded(raw_goal)
+            outcome = _bounded(raw_outcome)
         if not goal or not outcome:
             return
 

@@ -56,6 +56,7 @@ from app.save_pipeline.pipeline import (
 from app.storage.memories import get_memory_count, get_recent_memories as load_recent_memories, get_memory_repository
 from app.storage.models import TraceEvent, TracePacketRequest, TraceToolCall
 from app.storage.traces import sanitize_trace_value
+from app.security.detector import sanitize, strict_mode
 from app.save_pipeline.auto_ingest import _auto_ingest_loop
 from integrations.codex_titan_plugin.pending_recovery import (
     inspect_codex_stop_hook,
@@ -143,7 +144,10 @@ async def store_trace_packet(
     max_text_chars: Annotated[Optional[int], Field(ge=1, le=12_000)] = None,
 ) -> dict:
     """Save a trace. When provided, cap goal and outcome after redacting secrets."""
-    if max_text_chars is not None:
+    # Check full input before truncation or redaction, otherwise strict mode
+    # would see only placeholders and could not block the original packet.
+    blocked = strict_mode() and bool(sanitize([goal, thoughts, tool_calls, outcome, intent_phrase, context])[1])
+    if max_text_chars is not None and not blocked:
         goal = sanitize_trace_value(goal).strip()[:max_text_chars].rstrip()
         outcome = sanitize_trace_value(outcome).strip()[:max_text_chars].rstrip()
     req = TracePacketRequest(

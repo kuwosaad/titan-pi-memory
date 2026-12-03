@@ -12,6 +12,9 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator
+# This generated copy is byte-for-byte checked against the core detector in CI.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from titan_secret_detector import redact_text, sanitize, strict_mode
 
 try:
     import fcntl
@@ -32,29 +35,6 @@ TOOL_LIMIT = 1000
 ERROR_LIMIT = 500
 RETENTION_PRUNE_INTERVAL_SECONDS = 60 * 60
 
-_SECRET_KEY_MARKERS = (
-    "token",
-    "secret",
-    "password",
-    "api_key",
-    "apikey",
-    "auth",
-    "authorization",
-    "cookie",
-    "private_key",
-    "access_key",
-)
-_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?i)\b([A-Z0-9_]*(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_]*\s*=\s*)[^\s'\"`]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(Authorization\s*:\s*Bearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1[REDACTED]"),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}\b"), "[REDACTED_OPENAI_KEY]"),
-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{10,}\b"), "[REDACTED_GITHUB_TOKEN]"),
-    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{10,}\b"), "[REDACTED_GITHUB_TOKEN]"),
-    (re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"), "[REDACTED_GOOGLE_KEY]"),
-    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "[REDACTED_SLACK_TOKEN]"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
-    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----", re.DOTALL), "[REDACTED_PRIVATE_KEY]"),
-)
 _DO_NOT_REMEMBER = re.compile(
     r"(?i)(?:^|[.!?]\s+|\bplease\s+)(?:do\s+not|don't|dont)\s+"
     r"(?:remember|save|store|record|capture)\s+(?:this|that|the\s+following|my\s+next\s+message)\b"
@@ -69,31 +49,28 @@ def _now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _looks_sensitive_key(key: str) -> bool:
-    lowered = key.lower()
-    return any(marker in lowered for marker in _SECRET_KEY_MARKERS)
-
-
 def _redact_text(text: str) -> str:
-    redacted = text
-    for pattern, replacement in _SECRET_PATTERNS:
-        redacted = pattern.sub(replacement, redacted)
-    return redacted
+    return redact_text(text)[0].replace("[redacted]", "[REDACTED]")
+
+
+def _uppercase_placeholders(value: Any) -> Any:
+    # Claude's existing hook contract uses uppercase placeholders.
+    if isinstance(value, str):
+        return value.replace("[redacted]", "[REDACTED]")
+    if isinstance(value, dict):
+        return {key: _uppercase_placeholders(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_uppercase_placeholders(item) for item in value]
+    return value
 
 
 def sanitize_value(value: Any, key_hint: str | None = None) -> Any:
-    if key_hint and _looks_sensitive_key(key_hint):
-        return "[REDACTED]"
-    if isinstance(value, dict):
-        return {
-            str(key): "[REDACTED]" if _looks_sensitive_key(str(key)) else sanitize_value(nested, str(key))
-            for key, nested in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [sanitize_value(item, key_hint) for item in value]
-    if isinstance(value, str):
-        return _redact_text(value)
-    return value
+    # Sanitize once so nested key hints (such as *_id fields) stay in effect.
+    if key_hint:
+        value = sanitize({key_hint: value})[0][key_hint]
+    else:
+        value = sanitize(value)[0]
+    return _uppercase_placeholders(value)
 
 
 def _as_text(value: Any) -> str:
@@ -288,6 +265,8 @@ def build_trace_events(
 
     if mode == "off":
         return []
+    if strict_mode() and sanitize(payload)[1]:
+        return [_event_base(session_id, "credential_blocked", {"blocked": True})]
 
     if event_name == "SessionStart":
         event_payload = _clean_payload(
