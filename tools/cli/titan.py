@@ -3409,9 +3409,54 @@ def run_scene_backfill_evidence(*, agent: str = DEFAULT_AGENT_NAME, apply: bool 
     return 0
 
 
+def run_verify(args: argparse.Namespace) -> int:
+    from app.storage.verify import verify_store
+    from app.runtime.context import RuntimeContext
+
+    if args.all:
+        agents_dir = TITAN_HOME / "agents"
+        homes = [("shared", TITAN_HOME)]
+        if agents_dir.is_dir():
+            homes.extend((p.name, p) for p in sorted(agents_dir.iterdir()) if p.is_dir())
+    else:
+        name = _normalize_agent_name(args.agent or DEFAULT_AGENT_NAME)
+        homes = [(name, resolve_agent_titan_home(name))]
+    results = []
+    for name, home in homes:
+        env = {**os.environ, "TITAN_HOME": str(home), "TITAN_BASE_DIR": str(home), "TITAN_AGENT_NAME": name}
+        context = RuntimeContext.from_environment(environ=env)
+        path = (context.base_dir / "out" / "memories" / "memories.json"
+                if context.memory_backend == "json" else context.memory_db_path)
+        if args.all and not path.is_file():
+            continue
+        results.append({"agent": name, **verify_store(path)})
+    if not results:
+        if args.json_output:
+            print(json.dumps({"stores": [], "error": "no memory stores found"}))
+        else:
+            print("[titan] No memory stores found.")
+        return 1
+    if args.json_output:
+        print(json.dumps({"stores": results}, indent=2))
+    else:
+        for result in results:
+            print(f"{result['agent']}: {result['checked']} checked, {result['legacy_unprovable']} legacy unprovable, {len(result['failures'])} failures")
+            if result.get("error"):
+                print(f"  {result['error']}")
+            for failure in result["failures"]:
+                print(f"  {failure['id']}: {failure['reason']}")
+    return int(any(result.get("error") or result["failures"] for result in results))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="titan", description="Titan CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    verify_parser = subparsers.add_parser("verify", help="Check memory provenance in stored scenes")
+    verify_group = verify_parser.add_mutually_exclusive_group()
+    verify_group.add_argument("--agent", help="Agent to inspect (default: opencode).")
+    verify_group.add_argument("--all", action="store_true", help="Inspect all agent stores.")
+    verify_parser.add_argument("--json", action="store_true", dest="json_output", help="Print machine-readable results.")
 
     setup_parser = subparsers.add_parser("setup", help="Set up Titan end-to-end for an agent")
     setup_parser.add_argument("agent", nargs="?", default=DEFAULT_AGENT_NAME, help="Agent to set up (default: opencode).")
@@ -3572,6 +3617,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "verify":
+        return run_verify(args)
     if args.command == "setup":
         normalized_setup_agent = _normalize_agent_name(args.agent)
         terminal_options = (args.terminal or args.non_interactive or args.dry_run or args.verify

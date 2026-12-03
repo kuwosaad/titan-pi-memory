@@ -1197,13 +1197,17 @@ class ScenePipelineTests(unittest.TestCase):
             patch("app.save_pipeline.pipeline.load_settings", return_value={"verification": {"enabled": False}, "dedup": {"enabled": True}}),
             patch("app.save_pipeline.pipeline.append_memories", side_effect=lambda records: records) as mock_append_memories,
             patch("app.save_pipeline.pipeline.append_memory_notes"),
+            patch("app.save_pipeline.pipeline.load_events_for_session", return_value=[
+                {"session_id": "s1", "event_id": "e-1", "seq": 1, "event_type": "user_message", "payload": {"content": "How should dedupe work?"}},
+                {"session_id": "s1", "event_id": "e-2", "seq": 2, "event_type": "assistant_message", "payload": {"content": "Use session_id and event_id."}},
+            ]),
         ):
             outcome = run_memory_pipeline_outcome(
                 session_id="s1",
                 turn=3,
                 user_text="How should dedupe work?",
                 assistant_text="Use session_id and event_id.",
-                source_event_ids=["e-1"],
+                source_event_ids=["e-1", "e-2"],
                 fallback_enabled=True,
             )
 

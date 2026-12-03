@@ -291,7 +291,14 @@ class FederatedRecall:
 
                 buffer_limit = max((limit // 2) if limit is not None else 100, 2)
                 buffered = peek_dedup_buffer(limit=buffer_limit, session_id=session_id)
+                scene_ids = list({str(record.get("scene_id") or "").strip() for record in buffered
+                                  if str(record.get("scene_id") or "").strip()})
+                scene_repo = self._scene_repository(self.active_agent)
+                existing_ids = ({str(scene.get("scene_id")) for scene in scene_repo.get_scenes(scene_ids)}
+                                if scene_repo and scene_ids else set())
                 for record in buffered:
+                    if str(record.get("scene_id") or "").strip() not in existing_ids:
+                        continue
                     item = dict(record)
                     item.pop("_buffer_ts", None)
                     item["source_agent"] = self.active_agent

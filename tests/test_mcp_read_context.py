@@ -1,5 +1,6 @@
 """Context-footprint contracts for the MCP read tools: cards, scenes, session
 dedup, the soft budget note, schema determinism, and read caching."""
+from tests.provenance_fixture import seed_and_append
 
 import asyncio
 import dataclasses
@@ -415,7 +416,7 @@ class ReadCacheTests(unittest.IsolatedAsyncioTestCase):
                 await mcp_server.query_memories(query="storage", force_full=True)
                 self.assertEqual(recall.call_count, 1)
 
-                memory_repo.append_memories([self._memory(1)])
+                seed_and_append(memory_repo, [self._memory(1)])
                 await mcp_server.query_memories(query="storage", force_full=True)
                 self.assertEqual(recall.call_count, 2)
 
@@ -424,7 +425,7 @@ class ReadCacheTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(recall.call_count, 3)
 
                 # An identical replay writes nothing and keeps the cache warm.
-                memory_repo.append_memories([self._memory(1)])
+                seed_and_append(memory_repo, [self._memory(1)])
                 await mcp_server.query_memories(query="storage", force_full=True)
                 self.assertEqual(recall.call_count, 3)
 
@@ -433,14 +434,14 @@ class ReadCacheTests(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             context, _memories_dir = self._isolated_context(Path(tmp_dir))
-            SqliteMemoryRepository(context.memory_db_path).append_memories([self._memory(1)])
+            seed_and_append(SqliteMemoryRepository(context.memory_db_path), [self._memory(1)])
             with patch.object(mcp_server, "_RUNTIME_CONTEXT", context), patch.object(
                 mcp_server, "retrieve_memory_brief", return_value=_cards_result([_card(1)])
             ) as recall:
                 await mcp_server.query_memories(query="storage")
                 # Simulate another process: no in-process write counter bump.
                 with patch("app.storage.memories.bump_store_version"):
-                    SqliteMemoryRepository(context.memory_db_path).append_memories([self._memory(2)])
+                    seed_and_append(SqliteMemoryRepository(context.memory_db_path), [self._memory(2)])
                 await mcp_server.query_memories(query="storage", force_full=True)
         self.assertEqual(recall.call_count, 2)
 
@@ -556,7 +557,7 @@ class LegacyFormatTests(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             repo = SqliteMemoryRepository(Path(tmp_dir) / "legacy.db")
-            repo.append_memories([self._memory(i) for i in range(8)])
+            seed_and_append(repo, [self._memory(i) for i in range(8)])
             scenes = SqliteSceneRepository(Path(tmp_dir) / "legacy.db")
             with (
                 patch("app.storage.memories.get_memory_repository", return_value=repo),
@@ -845,7 +846,7 @@ class ReadQualityParityTests(unittest.IsolatedAsyncioTestCase):
         } for i, text in enumerate(texts)]
         with tempfile.TemporaryDirectory() as tmp_dir:
             repo = SqliteMemoryRepository(Path(tmp_dir) / "parity.db")
-            repo.append_memories(records)
+            seed_and_append(repo, records)
             scenes = SqliteSceneRepository(Path(tmp_dir) / "parity.db")
             with (
                 patch("app.storage.memories.get_memory_repository", return_value=repo),

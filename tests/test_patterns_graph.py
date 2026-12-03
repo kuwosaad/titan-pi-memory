@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,7 +47,7 @@ class PatternGraphTests(unittest.TestCase):
     def test_build_pattern_graph_data_uses_status_colors_sizes_and_relationship_edges(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memories())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memories())
             store = PatternStore(sqlite_file)
 
             billing = _pattern("Billing requires Stripe checks", status="accepted", triggers=["billing", "stripe"], confidence=0.9)
@@ -88,7 +89,7 @@ class PatternGraphTests(unittest.TestCase):
     def test_superseded_patterns_link_to_same_canonical_key(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memories())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memories())
             store = PatternStore(sqlite_file)
             old = _pattern("Old billing rule", status="superseded", triggers=["billing"], canonical_key="billing-rule")
             new = _pattern("New billing rule", status="accepted", triggers=["billing"], canonical_key="billing-rule")
@@ -109,7 +110,7 @@ class PatternGraphTests(unittest.TestCase):
     def test_build_pattern_graph_html_embeds_graph_payload(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memories())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memories())
             store = PatternStore(sqlite_file)
             pattern = _pattern("Billing requires Stripe checks", status="accepted", triggers=["billing", "stripe"])
             store.create_pattern(

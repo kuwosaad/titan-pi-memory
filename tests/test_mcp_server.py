@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import json
 import unittest
 import tempfile
@@ -97,7 +98,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             repo = SqliteMemoryRepository(Path(tmp_dir) / "memories.db")
-            repo.append_memories([{
+            seed_and_append(repo, [{
                 "id": "s1:1:0", "text": "Use focused checks for retrieval changes.",
                 "type": "decision", "stream": "learnings", "embedding": [1.0, 0.0],
                 "ts": "2026-11-08T00:00:00+00:00", "session_id": "s1", "turn": 1,
@@ -132,7 +133,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             repo = SqliteMemoryRepository(Path(tmp_dir) / "recent.db")
-            repo.append_memories([
+            seed_and_append(repo, [
                 {"id": f"s1:{i}:0", "text": f"Recent decision number {i}.",
                  "type": "decision", "stream": "learnings", "embedding": [1.0, 0.0],
                  "ts": f"2026-11-08T00:00:{i:02d}+00:00", "session_id": "s1", "turn": i,

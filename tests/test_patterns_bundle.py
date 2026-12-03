@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import json
 import tempfile
 import unittest
@@ -54,7 +55,7 @@ class PatternBundleTests(unittest.TestCase):
     def test_export_defaults_to_accepted_patterns_and_redacted_memory_summaries(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             db = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(db).append_memories([
+            seed_and_append(SqliteMemoryRepository(db), [
                 _memory("s1:1:0", "s1:scene:1", "Use Stripe key sk-testsecret1234567890 in a local fixture."),
                 _memory("s2:1:0", "s2:scene:1", "Billing dashboard check."),
             ])
@@ -94,7 +95,7 @@ class PatternBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as target_dir:
             source_db = Path(source_dir) / "memory_store.db"
             target_db = Path(target_dir) / "memory_store.db"
-            SqliteMemoryRepository(source_db).append_memories([
+            seed_and_append(SqliteMemoryRepository(source_db), [
                 _memory("s1:1:0", "s1:scene:1", "Billing dashboard check."),
             ])
             store = PatternStore(source_db)
@@ -119,7 +120,7 @@ class PatternBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as target_dir:
             source_db = Path(source_dir) / "memory_store.db"
             target_db = Path(target_dir) / "memory_store.db"
-            SqliteMemoryRepository(source_db).append_memories([
+            seed_and_append(SqliteMemoryRepository(source_db), [
                 _memory("s1:1:0", "s1:scene:1", "Billing dashboard check."),
             ])
             store = PatternStore(source_db)

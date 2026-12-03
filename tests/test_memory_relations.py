@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import json
 
 import pytest
@@ -32,7 +33,7 @@ def test_persistent_history_retry_and_current_view(store):
     old = record(1, "Postgres")
     new = record(2, "SQLite", evidence="SQLite replaces Postgres")
     newer = record(3, "DuckDB", evidence="DuckDB replaces SQLite")
-    repo.append_memories([old, new, newer])
+    seed_and_append(repo, [old, new, newer])
     first = link(repo, old, new, "SQLite replaces Postgres")
     assert link(reopen(), old, new, "SQLite replaces Postgres") == first
     link(repo, new, newer, "DuckDB replaces SQLite")
@@ -50,7 +51,7 @@ def test_rejects_invalid_unsupported_competing_and_cycles(store):
     new = record(2, "new", evidence="new replaces old")
     rival = record(3, "rival", evidence="rival replaces old")
     wrong_scope = record(4, "different person", speaker="assistant")
-    repo.append_memories([old, new, rival, wrong_scope])
+    seed_and_append(repo, [old, new, rival, wrong_scope])
     with pytest.raises(ValueError):
         link(repo, old, wrong_scope, "different person")
     with pytest.raises(ValueError):

@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import tempfile
 import sqlite3
 import unittest
@@ -190,8 +191,8 @@ class MemoryStoreSqliteTests(unittest.TestCase):
             with patch.object(memories, "MEMORIES_FILE", json_file):
                 json_repo = memories.JsonMemoryRepository()
                 sqlite_repo = memories.SqliteMemoryRepository(sqlite_file)
-                json_repo.append_memories(records)
-                sqlite_repo.append_memories(records)
+                seed_and_append(json_repo, records)
+                seed_and_append(sqlite_repo, records)
 
                 self.assertEqual(json_repo.get_memory_count(), sqlite_repo.get_memory_count())
                 json_recent = [item["id"] for item in json_repo.get_recent_memories(limit=2)]
@@ -202,7 +203,7 @@ class MemoryStoreSqliteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
             repo = memories.SqliteMemoryRepository(sqlite_file)
-            repo.append_memories(_sample_records())
+            seed_and_append(repo, _sample_records())
 
             filters = CandidateFilters(
                 recency_days=None,
@@ -228,7 +229,7 @@ class MemoryStoreSqliteTests(unittest.TestCase):
                 "outgoing_weights": {"s1:2:0": 0.4},
                 "incoming_weights": {"s0:9:0": 0.2},
             }
-            repo.append_memories([record])
+            seed_and_append(repo, [record])
             settings = {
                 "retrieval_top_k": 1,
                 "retrieval_min_similarity": 0.0,
@@ -269,7 +270,7 @@ class MemoryStoreSqliteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
             repo = memories.SqliteMemoryRepository(sqlite_file)
-            repo.append_memories([_sample_records()[0]])
+            seed_and_append(repo, [_sample_records()[0]])
             settings = {
                 "retrieval_top_k": 1,
                 "retrieval_min_similarity": 0.0,
@@ -315,7 +316,7 @@ class MemoryStoreSqliteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
             repo = memories.SqliteMemoryRepository(sqlite_file)
-            repo.append_memories(_sample_records())
+            seed_and_append(repo, _sample_records())
 
             with sqlite_connection(sqlite_file) as conn:
                 conn.row_factory = sqlite3.Row

@@ -8,13 +8,14 @@ from app.retrieval_pipeline.federated import FederatedRecall
 from app.save_pipeline.pipeline import retrieve_memory_brief, run_memory_pipeline_outcome
 from app.storage.memories import JsonMemoryRepository, SqliteMemoryRepository
 from app.storage.models import Scene
-from app.storage.scenes import JsonSceneRepository
+from app.storage.scenes import JsonSceneRepository, SqliteSceneRepository
 
 
 @pytest.fixture(params=[JsonMemoryRepository, SqliteMemoryRepository])
 def stores(tmp_path, monkeypatch, request):
     repo = request.param(tmp_path / ('memory.json' if request.param is JsonMemoryRepository else 'memory.db'))
-    scenes = JsonSceneRepository(tmp_path / 'scenes.json')
+    scenes = (JsonSceneRepository(tmp_path / 'scenes.json') if request.param is JsonMemoryRepository
+              else SqliteSceneRepository(tmp_path / 'memory.db'))
     recall = FederatedRecall(active_agent='default', memory_repositories={'default': repo},
                              scene_repositories={'default': scenes}, titan_home=tmp_path)
     monkeypatch.setattr('app.storage.memories.get_memory_repository', lambda: repo)

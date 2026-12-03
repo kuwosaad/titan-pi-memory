@@ -21,6 +21,8 @@ class MemoryRederivationTests(unittest.TestCase):
         other = {"text": "The user chose a ceramics studio.", "type": "fact", "source": "user", "speaker_focus": "user"}
         with tempfile.TemporaryDirectory() as directory:
             repo = SqliteMemoryRepository(Path(directory) / "memories.db")
+            from app.storage.scenes import SqliteSceneRepository
+            scene_repo = SqliteSceneRepository(Path(directory) / "memories.db")
             with (patch("app.storage.memories.get_memory_repository", return_value=repo),
                   patch.object(pipeline, "get_extraction_adapter", return_value=object()),
                   patch.object(pipeline, "extract_atomic_memories") as extract,
@@ -28,6 +30,7 @@ class MemoryRederivationTests(unittest.TestCase):
                   patch.object(pipeline, "append_scene") as append_scene,
                   patch("app.save_pipeline.extraction.comparison.correction_candidates", return_value=[])):
                 def save(items, version=None):
+                    scene_repo.append_scenes([scene.model_dump()])
                     extract.return_value = items
                     return pipeline.run_memory_pipeline_outcome(
                         session_id=scene.session_id, turn=scene.turn,

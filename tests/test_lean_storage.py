@@ -1,4 +1,5 @@
 """Exact evidence retries and backend failures, using isolated stores only."""
+from tests.provenance_fixture import seed_and_append, seed_scenes
 
 import json
 import sqlite3
@@ -35,9 +36,9 @@ class LeanStorageTests(unittest.TestCase):
             for repo in self._repositories(Path(tmp)):
                 with self.subTest(backend=type(repo).__name__):
                     original = _record()
-                    repo.append_memories([original])
+                    seed_and_append(repo, [original])
                     retry = _record(2, embedding=[0.4, 0.8])
-                    accepted = repo.append_memories([retry, retry, _record(3)])
+                    accepted = seed_and_append(repo, [retry, retry, _record(3)])
                     self.assertEqual([record["id"] for record in accepted], [original["id"]] * 3)
                     self.assertEqual(repo.query_by_ids([record["id"] for record in accepted])[original["id"]]["text"],
                                      original["text"])
@@ -51,8 +52,8 @@ class LeanStorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for repo in self._repositories(Path(tmp)):
                 original = _record(ts="2026-09-05T00:00:00+00:00", h=0.7, tau=0.8)
-                repo.append_memories([original])
-                accepted = repo.append_memories([{**original, "ts": "2026-09-06T00:00:00+00:00", "h": 0.0}])
+                seed_and_append(repo, [original])
+                accepted = seed_and_append(repo, [{**original, "ts": "2026-09-06T00:00:00+00:00", "h": 0.0}])
                 self.assertEqual(accepted[0]["ts"], original["ts"])
                 self.assertEqual(accepted[0]["h"], original["h"])
 
@@ -72,42 +73,32 @@ class LeanStorageTests(unittest.TestCase):
                 with self.subTest(backend=type(repo).__name__):
                     records = [_record()]
                     records.extend(_record(turn, **change) for turn, change in enumerate(changes, 2))
-                    repo.append_memories(records)
+                    seed_and_append(repo, records)
                     self.assertEqual(repo.get_memory_count(), len(records))
 
-    def test_no_evidence_address_does_not_dedup_repeated_text(self):
+    def test_new_records_require_scene_even_with_event_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
             for repo in self._repositories(Path(tmp)):
-                repo.append_memories([
-                    _record(scene_id=None, source_event_ids=[]),
-                    _record(2, scene_id=None, source_event_ids=[]),
-                ])
-                self.assertEqual(repo.get_memory_count(), 2)
-
-    def test_event_only_retries_dedup_without_merging_other_events(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            for repo in self._repositories(Path(tmp)):
-                repo.append_memories([
-                    _record(scene_id=None), _record(2, scene_id=None),
-                    _record(3, scene_id=None, source_event_ids=["new-event"]),
-                ])
-                self.assertEqual(repo.get_memory_count(), 2)
+                with self.assertRaisesRegex(ValueError, "existing scene_id"):
+                    repo.append_memories([_record(scene_id=None, source_event_ids=[])])
+                with self.assertRaisesRegex(ValueError, "existing scene_id"):
+                    repo.append_memories([_record(scene_id=None)])
 
     def test_same_evidence_in_separate_namespaces_remains_independent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name in ("agent-a", "agent-b"):
                 for repo in self._repositories(root / name):
-                    repo.append_memories([_record()])
+                    seed_and_append(repo, [_record()])
                     self.assertEqual(repo.get_memory_count(), 1)
 
     def test_collision_rejects_whole_batch_even_after_exact_retry(self):
         with tempfile.TemporaryDirectory() as tmp:
             for repo in self._repositories(Path(tmp)):
                 original = _record()
-                repo.append_memories([original])
+                seed_and_append(repo, [original])
                 with self.assertRaisesRegex(ValueError, "memory collision"):
-                    repo.append_memories([
+                    seed_and_append(repo, [
                         _record(2), _record(3, text="A new claim"),
                         _record(2, text="An inconsistent claim under the retry ID"),
                     ])
@@ -118,6 +109,7 @@ class LeanStorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "memories.db"
             repositories = [memories.SqliteMemoryRepository(path) for _ in range(4)]
+            seed_scenes(repositories[0], [_record()])
             start = threading.Barrier(len(repositories))
             errors = []
 
@@ -154,7 +146,7 @@ class LeanStorageTests(unittest.TestCase):
                  patch.object(memories, "_REPO_CACHE", None), \
                  patch.object(memories, "_REPO_CACHE_KEY", None):
                 with self.assertRaises(sqlite3.DatabaseError):
-                    memories.append_memories([_record(2)])
+                    seed_and_append(memories, [_record(2)])
                 self.assertIsNone(memories._REPO_CACHE)
             self.assertEqual(json_path.read_bytes(), original_json)
 
@@ -173,7 +165,7 @@ class LeanStorageTests(unittest.TestCase):
         self.assertNotIn("tau", record)
         with tempfile.TemporaryDirectory() as tmp:
             repo = memories.SqliteMemoryRepository(Path(tmp) / "memories.db")
-            repo.append_memories([{**record, "h": 0.42, "tau": 0.73}])
+            seed_and_append(repo, [{**record, "h": 0.42, "tau": 0.73}])
             stored = repo.query_by_ids([record["id"]])[record["id"]]
             self.assertEqual(stored["h"], 0.42)
             self.assertEqual(stored["tau"], 0.73)
@@ -188,6 +180,7 @@ class LeanStorageTests(unittest.TestCase):
                 _record(2, h=0.8, tau=0.9, embedding=[0.5, 1.0]),
             ]
             source.write_text(json.dumps(originals), encoding="utf-8")
+            seed_scenes(memories.JsonMemoryRepository(source), originals)
             original_bytes = source.read_bytes()
             repo = memories.SqliteMemoryRepository(db_path)
             with repo._connect() as conn:
@@ -219,7 +212,7 @@ class LeanStorageTests(unittest.TestCase):
                 """).fetchall()
             self.assertEqual({row["id"] for row in pointers}, set(loaded))
             self.assertEqual(source.read_bytes(), original_bytes)
-            accepted = repo.append_memories([_record(3)])
+            accepted = seed_and_append(repo, [_record(3)])
             self.assertIn(accepted[0]["id"], loaded)
             self.assertEqual(repo.get_memory_count(), 2)
 
@@ -227,6 +220,7 @@ class LeanStorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = memories.SqliteMemoryRepository(Path(tmp) / "memories.db")
             original = _record()
+            seed_scenes(repo, [original])
             repo._import_memories([original])
             with self.assertRaisesRegex(ValueError, "memory collision"):
                 repo._import_memories([_record(2), {**original, "text": "Conflicting claim"}])
@@ -240,7 +234,7 @@ class LeanStorageTests(unittest.TestCase):
             db_path = root / "memories.db"
             original, historical_retry = _record(), _record(2)
             repo = memories.SqliteMemoryRepository(db_path)
-            repo.append_memories([original])
+            seed_and_append(repo, [original])
             source.write_text(json.dumps([
                 original, historical_retry, {**original, "text": "Conflicting historical claim"},
             ]), encoding="utf-8")

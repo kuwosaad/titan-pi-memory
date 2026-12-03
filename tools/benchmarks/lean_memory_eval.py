@@ -245,7 +245,6 @@ def worker(args):
         for agent, rows in groups.items():
             path = home / "agents" / agent / "out/memories/memory_store.db"
             repo = SqliteMemoryRepository(path)
-            repo.append_memories(rows)
             scenes = SqliteSceneRepository(path)
             unique_scenes = {}
             for row in rows:
@@ -254,11 +253,14 @@ def worker(args):
                     unique_scenes[sid] = {"scene_id": sid, "session_id": "fixture", "turn": row["turn"],
                         "kind": "message_exchange", "ts": row["ts"], "source_event_ids": row["source_event_ids"],
                         "extraction_user_text": row["text"], "extraction_assistant_text": "Recorded.",
-                        "messages": [{"role": "user", "content": row["text"]}]}
+                        "raw_events": [{"event_id": event_id} for event_id in row["source_event_ids"]],
+                        "messages": [{"role": "user", "content": row["text"]},
+                                     {"role": "assistant", "content": "Recorded."}]}
                 else:
                     unique_scenes[sid]["extraction_user_text"] += "\n" + row["text"]
                     unique_scenes[sid]["messages"][0]["content"] += "\n" + row["text"]
             scenes.append_scenes(list(unique_scenes.values()))
+            repo.append_memories(rows)
         seed_ms = (time.perf_counter() - seed_started) * 1000
         provider_calls.clear()
         cases = []
@@ -308,9 +310,14 @@ def worker(args):
                     extraction_calls.append(1)
                     return json.dumps({"memories": [{"text": case["goal"], "type": "fact", "source": "user", "stream": "learnings"}]})
 
+            from app.storage.traces import append_event
+            event_ids = [case["id"] + ":user", case["id"] + ":assistant"]
+            for event_id, event_type, content in zip(event_ids, ("user_message", "assistant_message"), (case["goal"], case["outcome"])):
+                append_event({"session_id": "capture", "event_id": event_id,
+                              "event_type": event_type, "payload": {"content": content}})
             with patch.object(pipeline, "get_extraction_adapter", return_value=ScriptedExtractor()):
                 started = time.perf_counter()
-                outcome = pipeline.run_memory_pipeline_outcome("capture", turn, case["goal"], case["outcome"], source_event_ids=[case["id"]])
+                outcome = pipeline.run_memory_pipeline_outcome("capture", turn, case["goal"], case["outcome"], source_event_ids=event_ids)
                 capture.append({"id": case["id"], "expected_extract": case["should_extract"],
                     "attempted_extraction": bool(extraction_calls), "records": len(outcome["records"]),
                     "skip_reason": outcome.get("skip_reason"), "ms": (time.perf_counter() - started) * 1000,

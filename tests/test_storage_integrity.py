@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import json
 import tempfile
 import threading
@@ -196,11 +197,11 @@ class StorageIntegrityTests(unittest.TestCase):
             for repo in self._memory_repositories(root):
                 record = _memory()
                 stateful = {**record, "h": 0.7, "tau": 0.8, "outgoing_weights": {"other": 0.6}}
-                repo.append_memories([stateful, dict(stateful)])
+                seed_and_append(repo, [stateful, dict(stateful)])
                 self.assertEqual(repo.get_memory_count(), 1)
 
                 replay = {**stateful, "ts": "2026-09-05T00:03:00+00:00", "h": 0.0, "tau": 0.5}
-                repo.append_memories([replay])
+                seed_and_append(repo, [replay])
                 loaded = repo.get_recent_memories(limit=1)[0]
                 self.assertEqual(loaded["h"], 0.7)
                 self.assertEqual(loaded["tau"], 0.8)
@@ -211,7 +212,7 @@ class StorageIntegrityTests(unittest.TestCase):
             db_path = Path(tmp_dir) / "memories.db"
             repo = SqliteMemoryRepository(db_path)
             record = {**_memory(), "h": 0.42, "tau": 0.73, "outgoing_weights": {"other": 0.91}, "incoming_weights": {"prior": 0.37}}
-            repo.append_memories([record])
+            seed_and_append(repo, [record])
             loaded = repo.query_by_ids([record["id"]])[record["id"]]
             self.assertEqual(loaded["h"], 0.42)
             self.assertEqual(loaded["tau"], 0.73)
@@ -227,14 +228,14 @@ class StorageIntegrityTests(unittest.TestCase):
             repo = JsonMemoryRepository(path)
 
             new_record = {**_memory(), "id": "storage-integrity:2:0", "text": "A separate memory."}
-            repo.append_memories([new_record])
+            seed_and_append(repo, [new_record])
             self.assertEqual(repo.get_memory_count(), 3)
             loaded = repo.load_all_memories()
             self.assertEqual(loaded[0]["h"], 0.0)
             self.assertEqual(loaded[1]["h"], 0.9)
             self.assertEqual(loaded[1]["outgoing_weights"], {"other": 0.4})
 
-            repo.append_memories([first])
+            seed_and_append(repo, [first])
             self.assertEqual(repo.get_memory_count(), 3)
 
     def test_different_memory_text_scene_or_embedding_is_rejected_without_overwrite(self):
@@ -247,10 +248,10 @@ class StorageIntegrityTests(unittest.TestCase):
                 root = Path(tmp_dir)
                 for repo in self._memory_repositories(root):
                     record = _memory()
-                    repo.append_memories([record])
+                    seed_and_append(repo, [record])
                     collision = {**record, field: value}
                     with self.assertRaisesRegex(ValueError, "memory collision"):
-                        repo.append_memories([collision])
+                        seed_and_append(repo, [collision])
                     self.assertEqual(repo.get_memory_count(), 1)
                     self.assertEqual(repo.get_recent_memories(limit=1)[0]["text"], record["text"])
 
@@ -259,8 +260,8 @@ class StorageIntegrityTests(unittest.TestCase):
             root = Path(tmp_dir)
             record = _memory()
             json_repo, sqlite_repo = self._memory_repositories(root)
-            json_repo.append_memories([record])
-            sqlite_repo.append_memories([record])
+            seed_and_append(json_repo, [record])
+            seed_and_append(sqlite_repo, [record])
 
             json_loaded = json_repo.get_recent_memories(limit=1)[0]
             sqlite_loaded = sqlite_repo.get_recent_memories(limit=1)[0]
@@ -334,7 +335,7 @@ class StorageIntegrityTests(unittest.TestCase):
             def append(repo):
                 try:
                     start.wait(timeout=5)
-                    repo.append_memories([record])
+                    seed_and_append(repo, [record])
                 except Exception as exc:  # pragma: no cover - failure is asserted below
                     errors.append(exc)
 
@@ -360,7 +361,7 @@ class StorageIntegrityTests(unittest.TestCase):
             def append_conflict(repo, payload):
                 try:
                     start.wait(timeout=5)
-                    repo.append_memories([payload])
+                    seed_and_append(repo, [payload])
                 except Exception as exc:  # pragma: no cover - asserted below
                     errors.append(exc)
 

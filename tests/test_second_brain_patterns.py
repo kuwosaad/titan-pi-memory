@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 from pathlib import Path
 import sqlite3
 from unittest.mock import patch
@@ -22,7 +23,7 @@ def _context(tmp_path: Path, settings: str) -> RuntimeContext:
 
 
 def _store(path: Path) -> PatternStore:
-    SqliteMemoryRepository(path).append_memories(_memory_records())
+    seed_and_append(SqliteMemoryRepository(path), _memory_records())
     store = PatternStore(path)
     for title in ("Billing first", "Billing second"):
         pattern = Pattern(title=title, status="accepted", summary="Billing work",
