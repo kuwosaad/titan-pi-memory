@@ -11,6 +11,13 @@ from .memories import SqliteMemoryRepository
 from .scenes import SqliteSceneRepository
 
 
+def _wal_mode(path: Path) -> bool:
+    """SQLite header bytes 18-19 are 2 when the database uses WAL journaling."""
+    with open(path, "rb") as handle:
+        header = handle.read(20)
+    return len(header) == 20 and header[18] == 2 and header[19] == 2
+
+
 @contextmanager
 def _read_connection(path: Path):
     wal = Path(str(path) + "-wal")
@@ -22,6 +29,11 @@ def _read_connection(path: Path):
             yield conn
         if not wal.exists() or not shm.exists():
             raise ValueError("SQLite sidecars changed during verification; retry")
+    elif not _wal_mode(path):
+        # Rollback-journal stores: mode=ro takes shared locks, so verify never
+        # reads a half-written database, and it creates no sidecar files.
+        with sqlite_connection(path, read_only=True) as conn:
+            yield conn
     else:
         conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
         conn.row_factory = sqlite3.Row
