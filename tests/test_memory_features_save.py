@@ -11,6 +11,7 @@ from app.storage import memories
 from app.storage.memories import JsonMemoryRepository, SqliteMemoryRepository
 from app.storage.memory_relations import list_supersessions
 from app.storage.models import Scene, SceneMessage
+from app.storage.scenes import JsonSceneRepository, SqliteSceneRepository
 
 
 class ScriptedAdapter(ExtractionAdapter):
@@ -33,6 +34,11 @@ def context(request, tmp_path, monkeypatch):
     monkeypatch.setenv("TITAN_MEMORY_BACKEND", request.param)
     repo = (SqliteMemoryRepository(tmp_path / "memories.db") if request.param == "sqlite"
             else JsonMemoryRepository(tmp_path / "memories.json"))
+    scenes = (SqliteSceneRepository(tmp_path / "memories.db") if request.param == "sqlite"
+              else JsonSceneRepository(tmp_path / "scenes.json"))
+    monkeypatch.setattr(pipeline, "append_scene", lambda scene: scenes.append_scenes([scene.model_dump()]))
+    monkeypatch.setattr("app.storage.scenes.get_scene_repository", lambda: scenes)
+    monkeypatch.setattr("app.storage.scenes.get_scene_write_repository", lambda: scenes)
     adapter = ScriptedAdapter()
     monkeypatch.setattr(memories, "get_memory_repository", lambda: repo)
     monkeypatch.setattr(pipeline, "get_extraction_adapter", lambda: adapter)
@@ -54,6 +60,8 @@ def save(adapter, turn, text, proposed, *, persist_scene=False):
                   source_event_ids=[event_id], anchor_event_id=event_id,
                   messages=[SceneMessage(role="user", content=text, event_id=event_id)],
                   extraction_user_text=text, extraction_assistant_text="")
+    if not persist_scene:
+        pipeline.append_scene(scene)
     result = pipeline.run_memory_pipeline_outcome(session_id="session", turn=turn,
                 user_text=text, assistant_text="", scene=scene, persist_scene=persist_scene)
     assert len(result["records"]) == 1

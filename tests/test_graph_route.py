@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import unittest
 import tempfile
 import json
@@ -30,7 +31,7 @@ class GraphRouteTests(unittest.TestCase):
 
         path = path or home / "agents" / agent / "out" / "memories" / "memory_store.db"
         path.parent.mkdir(parents=True, exist_ok=True)
-        SqliteMemoryRepository(path).append_memories([
+        seed_and_append(SqliteMemoryRepository(path), [
             {"session_id": "s", "turn": 1, "ts": "2026-01-01T00:00:00+00:00", "embedding": [1.0, 0.0], **memory}
             for memory in memories
         ])

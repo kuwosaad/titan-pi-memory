@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,7 +29,7 @@ MEMORY = {
 
 
 def _seed_pattern(sqlite_file: Path, *, status: str = "accepted") -> Pattern:
-    SqliteMemoryRepository(sqlite_file).append_memories([MEMORY])
+    seed_and_append(SqliteMemoryRepository(sqlite_file), [MEMORY])
     store = PatternStore(sqlite_file)
     pattern = Pattern(
         title="Billing changes require Stripe checks",

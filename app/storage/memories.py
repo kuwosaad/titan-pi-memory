@@ -12,7 +12,7 @@ import numpy as np
 
 from .models import Memory
 from .repository import CandidateFilters, MemoryStore
-from .sessions import BASE_DIR, MEMORIES_DIR, read_json, write_json
+from .sessions import BASE_DIR, MEMORIES_DIR, interprocess_lock, read_json, write_json
 from . import sessions as _sessions
 from .sqlite import sqlite_connection
 from app.runtime.read_cache import bump_store_version
@@ -277,19 +277,73 @@ class JsonMemoryRepository:
     def _path(self) -> Path:
         return self.memories_file or MEMORIES_FILE
 
+    def migrate_legacy_provenance(self) -> None:
+        marker = self._path.with_name(self._path.name + ".provenance-v1.json")
+        with _MEMORIES_LOCK, interprocess_lock(marker.with_name(marker.name + ".lock")):
+            records = read_json(self._path, [])
+            if not marker.exists():
+                scene_ids = self._scene_ids()
+                legacy_ids = [str(item.get("id")) for item in records if isinstance(item, dict)
+                              and item.get("id") and str(item.get("scene_id") or "").strip() not in scene_ids]
+                write_json(marker, {"legacy_ids": legacy_ids})
+            legacy_ids = set(read_json(marker, {}).get("legacy_ids", []))
+            changed = False
+            for item in records:
+                if isinstance(item, dict) and str(item.get("id")) in legacy_ids and item.get("verification_status") != "legacy_unprovable":
+                    item["verification_status"] = "legacy_unprovable"
+                    changed = True
+            if changed:
+                write_json(self._path, records)
+
+    def _scene_ids(self) -> set[str]:
+        scenes = read_json(self._path.parent / "scenes.json", [])
+        return {str(scene.get("scene_id") or "") for scene in scenes if isinstance(scene, dict)}
+
+    def _legacy_ids(self) -> Optional[set[str]]:
+        """Snapshotted legacy IDs, or None when the store predates the migration.
+
+        Federation reads other agents' stores without migrating them; until a
+        store is migrated every row in it is legacy, matching verify and the
+        SQLite read-only fallback.
+        """
+        marker = self._path.with_name(self._path.name + ".provenance-v1.json")
+        if not marker.exists():
+            return None
+        return {str(item) for item in read_json(marker, {}).get("legacy_ids", [])}
+
     def load_all_memories(self) -> List[Dict[str, Any]]:
         with _MEMORIES_LOCK:
-            return [_normalize_memory(mem) for mem in read_json(self._path, [])]
+            scene_ids = self._scene_ids()
+            # Snapshotted legacy orphans stay recallable, labeled legacy_unprovable.
+            legacy_ids = self._legacy_ids()
+            if legacy_ids is None:
+                return [_normalize_memory(mem) for mem in read_json(self._path, []) if isinstance(mem, dict)]
+            return [_normalize_memory(mem) for mem in read_json(self._path, [])
+                    if isinstance(mem, dict) and (
+                        (str(mem.get("scene_id") or "").strip() and str(mem.get("scene_id") or "").strip() in scene_ids)
+                        or str(mem.get("id")) in legacy_ids)]
 
     def save_all_memories(self, memories: List[Dict[str, Any]]) -> None:
         with _MEMORIES_LOCK:
+            scene_ids = self._scene_ids()
+            old = {item.get("id"): item for item in read_json(self._path, []) if isinstance(item, dict)}
+            if any(not isinstance(item, dict) or (
+                    (not str(item.get("scene_id") or "").strip() or str(item.get("scene_id") or "").strip() not in scene_ids)
+                    and (item.get("id") not in old or old[item["id"]].get("scene_id") != item.get("scene_id")))
+                   for item in memories):
+                raise ValueError("memory requires an existing scene_id")
             write_json(self._path, memories)
         bump_store_version()
 
     def append_memories(self, records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if not records:
             return []
+        self.migrate_legacy_provenance()
         with _MEMORIES_LOCK:
+            scene_ids = self._scene_ids()
+            if any(not isinstance(item, dict) or not str(item.get("scene_id") or "").strip()
+                   or str(item.get("scene_id") or "").strip() not in scene_ids for item in records):
+                raise ValueError("memory requires an existing scene_id")
             all_memories = read_json(self._path, [])
             # Do not repair or rewrite historical duplicate IDs here. A legacy
             # JSON store may contain duplicate rows with distinct mutable LNN
@@ -432,7 +486,10 @@ class SqliteMemoryRepository:
         self._lock = threading.RLock()
         self._scene_texts = SceneTextLookup()
         self._has_lean_column = False
+        self._legacy_snapshot_ready = False
         if initialize:
+            from .scenes import SqliteSceneRepository
+            SqliteSceneRepository(db_path)
             self._init_schema()
 
     def _connect(self) -> ContextManager[sqlite3.Connection]:
@@ -542,6 +599,22 @@ class SqliteMemoryRepository:
                 existing_columns.add("lean_flags")
             self._has_lean_column = "lean_flags" in existing_columns
             ensure_memory_store_metadata(conn)
+            # Snapshot the legacy IDs once so a later row cannot self-label as legacy.
+            conn.execute("CREATE TABLE IF NOT EXISTS provenance_legacy_orphans (memory_id TEXT PRIMARY KEY)")
+            if not conn.execute("SELECT 1 FROM metadata WHERE key='provenance_v1_migrated'").fetchone():
+                # Two processes can start on the same store at once; take the
+                # write lock first and re-check so only one runs the snapshot.
+                if conn.in_transaction:
+                    conn.commit()
+                conn.execute("BEGIN IMMEDIATE")
+                if not conn.execute("SELECT 1 FROM metadata WHERE key='provenance_v1_migrated'").fetchone():
+                    conn.execute("""INSERT OR IGNORE INTO provenance_legacy_orphans(memory_id)
+                        SELECT id FROM memories WHERE scene_id IS NULL OR trim(scene_id)='' OR NOT EXISTS
+                            (SELECT 1 FROM scenes WHERE scenes.scene_id=memories.scene_id)""")
+                    conn.execute("""UPDATE memories SET verification_status='legacy_unprovable'
+                        WHERE id IN (SELECT memory_id FROM provenance_legacy_orphans)""")
+                    conn.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('provenance_v1_migrated','1')")
+                conn.commit()
             if self._has_lean_column:
                 mark_lean_layout(conn)
             ensure_pattern_tables(conn)
@@ -698,6 +771,8 @@ class SqliteMemoryRepository:
     ) -> List[Dict[str, Any]]:
         if not records:
             return []
+        if self._read_only:
+            raise sqlite3.OperationalError("attempt to write a readonly database")
 
         sql = """
         INSERT INTO memories (
@@ -729,6 +804,13 @@ class SqliteMemoryRepository:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                for row in rows:
+                    scene_id = str(row.get("scene_id") or "").strip()
+                    if not scene_id or not conn.execute(
+                        "SELECT 1 FROM scenes WHERE scene_id=?", (scene_id,)
+                    ).fetchone():
+                        if not preserve_ids or row["verification_status"] != "legacy_unprovable":
+                            raise ValueError("memory requires an existing scene_id")
                 memory_ids = list(dict.fromkeys(row["id"] for row in rows))
                 placeholders = ",".join("?" for _ in memory_ids)
                 existing_rows = (
@@ -800,6 +882,12 @@ class SqliteMemoryRepository:
                         sql,
                         inserted_rows,
                     )
+                    if preserve_ids:
+                        for row in inserted_rows:
+                            if row["verification_status"] == "legacy_unprovable" and not conn.execute(
+                                "SELECT 1 FROM scenes WHERE scene_id=?", (row["scene_id"],)
+                            ).fetchone():
+                                conn.execute("INSERT OR IGNORE INTO provenance_legacy_orphans(memory_id) VALUES (?)", (row["id"],))
                     from app.runtime.io_flags import io_flag
 
                     if io_flag("MEMORY_LINKS"):
@@ -827,16 +915,16 @@ class SqliteMemoryRepository:
         return accepted
 
     def load_all_memories(self) -> List[Dict[str, Any]]:
-        query = "SELECT * FROM memories ORDER BY ts ASC"
+        query = "SELECT * FROM memories WHERE " + self._grounded_clause() + " ORDER BY ts ASC"
         with self._lock, self._connect() as conn:
             rows = conn.execute(query).fetchall()
         return [self._row_to_memory(row, decode_embedding=True) for row in rows]
 
     def get_recent_memories(self, limit: Optional[int] = 8, session_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        where = ""
+        where = "WHERE " + self._grounded_clause()
         params: List[Any] = []
         if session_id:
-            where = "WHERE session_id = ?"
+            where += " AND session_id = ?"
             params.append(session_id)
 
         query = f"SELECT * FROM memories {where} ORDER BY ts DESC"
@@ -848,10 +936,10 @@ class SqliteMemoryRepository:
         return [self._row_to_memory(row, decode_embedding=True) for row in rows]
 
     def get_memory_count(self, session_id: Optional[str] = None) -> int:
-        where = ""
+        where = "WHERE " + self._grounded_clause()
         params: List[Any] = []
         if session_id:
-            where = "WHERE session_id = ?"
+            where += " AND session_id = ?"
             params.append(session_id)
         query = f"SELECT COUNT(*) AS c FROM memories {where}"
         with self._lock, self._connect() as conn:
@@ -859,10 +947,26 @@ class SqliteMemoryRepository:
         return int(row["c"] if row else 0)
 
     def list_memory_session_ids(self, limit: int = 100) -> List[str]:
-        query = "SELECT DISTINCT session_id FROM memories ORDER BY ts DESC LIMIT ?"
+        query = "SELECT DISTINCT session_id FROM memories WHERE " + self._grounded_clause() + " ORDER BY ts DESC LIMIT ?"
         with self._lock, self._connect() as conn:
             rows = conn.execute(query, (int(limit),)).fetchall()
         return [row["session_id"] for row in rows if row["session_id"]]
+
+    def _grounded_clause(self) -> str:
+        # Recall rows with a saved scene, plus the one-time legacy snapshot so
+        # historical memories stay searchable (labeled legacy_unprovable). A
+        # read-only adapter on a store that predates the migration has no
+        # snapshot table and no scene guarantee yet, so all of its rows are legacy.
+        if not self._legacy_snapshot_ready:
+            with self._lock, self._connect() as conn:
+                tables = {row[0] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('scenes','provenance_legacy_orphans')")}
+            if tables != {"scenes", "provenance_legacy_orphans"}:
+                return "1=1"
+            self._legacy_snapshot_ready = True
+        return ("((scene_id IS NOT NULL AND trim(scene_id) != '' AND EXISTS "
+                "(SELECT 1 FROM scenes WHERE scenes.scene_id=memories.scene_id)) "
+                "OR id IN (SELECT memory_id FROM provenance_legacy_orphans))")
 
     def _filtered_rows(
         self,
@@ -872,7 +976,7 @@ class SqliteMemoryRepository:
         *,
         retrieval_projection: bool = False,
     ) -> List[sqlite3.Row]:
-        clauses = ["source_reliability >= ?"]
+        clauses = ["source_reliability >= ?", self._grounded_clause()]
         params: List[Any] = [float(filters.min_reliability)]
 
         if filters.recency_days:
@@ -1037,7 +1141,7 @@ class SqliteMemoryRepository:
             return {}
         unique_ids = list(dict.fromkeys(memory_ids))
         placeholders = ",".join("?" for _ in unique_ids)
-        query = f"SELECT * FROM memories WHERE id IN ({placeholders})"
+        query = f"SELECT * FROM memories WHERE id IN ({placeholders}) AND " + self._grounded_clause()
         with self._lock, self._connect() as conn:
             rows = conn.execute(query, unique_ids).fetchall()
         return {
@@ -1049,7 +1153,7 @@ class SqliteMemoryRepository:
         if not memory_ids:
             return {}
         placeholders = ",".join("?" for _ in memory_ids)
-        query = f"SELECT * FROM memories WHERE id IN ({placeholders})"
+        query = f"SELECT * FROM memories WHERE id IN ({placeholders}) AND " + self._grounded_clause()
         with self._lock, self._connect() as conn:
             rows = conn.execute(query, memory_ids).fetchall()
         result: Dict[str, Dict[str, Any]] = {}
@@ -1070,6 +1174,7 @@ def get_memory_repository() -> MemoryStore:
 
     if backend == "json":
         _REPO_CACHE = JsonMemoryRepository()
+        _REPO_CACHE.migrate_legacy_provenance()
         _REPO_CACHE_KEY = cache_key
         return _REPO_CACHE
 
@@ -1112,7 +1217,7 @@ def create_memory_record(
     text: str,
     user_text: str,
     assistant_text: str,
-    scene_id: Optional[str] = None,
+    scene_id: str,
     memory_type: Optional[str] = None,
     stream: str = "rough",
     embedding: Optional[List[float]] = None,
@@ -1124,6 +1229,8 @@ def create_memory_record(
     speaker_focus: Optional[str] = None,
     memory_kind: Optional[str] = None,
 ) -> Dict[str, Any]:
+    if not str(scene_id or "").strip():
+        raise ValueError("memory requires a nonempty scene_id")
     return {
         "id": f"{session_id}:{turn}:{index}",
         "text": text,
@@ -1265,6 +1372,13 @@ def migrate_json_to_sqlite(sqlite_path: Optional[Path] = None) -> Dict[str, Any]
     source = read_json(MEMORIES_FILE, [])
     db_path = sqlite_path or _resolve_sqlite_path()
     repo = SqliteMemoryRepository(db_path)
+    # Preserve historical evidence when migrating the legacy JSON store.
+    from .scenes import SqliteSceneRepository
+    scene_repo = SqliteSceneRepository(db_path)
+    scene_rows = read_json(MEMORIES_FILE.parent / "scenes.json", [])
+    for scene in scene_rows:
+        if isinstance(scene, dict):
+            scene_repo.append_scenes([scene])
 
     skipped = 0
     normalized_records: List[Dict[str, Any]] = []
@@ -1278,6 +1392,9 @@ def migrate_json_to_sqlite(sqlite_path: Optional[Path] = None) -> Dict[str, Any]
         if not memory_id:
             skipped += 1
             continue
+        scene_id = str(normalized.get("scene_id") or "").strip()
+        if not scene_id or scene_repo.get_scene(scene_id) is None:
+            normalized["verification_status"] = "legacy_unprovable"
         normalized_records.append(normalized)
 
     try:

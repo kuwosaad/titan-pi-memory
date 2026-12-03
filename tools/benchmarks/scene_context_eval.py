@@ -238,7 +238,6 @@ def worker(args):
                 db = home / case["id"] / "agents" / agent / "out/memories/memory_store.db"
                 repo = SqliteMemoryRepository(db)
                 rows = [row for row in stored_rows.values() if row["source_agent"] == agent]
-                repo.append_memories(rows)
                 scene_repo = SqliteSceneRepository(db)
                 scenes = {}
                 for row in rows:
@@ -246,11 +245,14 @@ def worker(args):
                         scenes[row["scene_id"]] = {"scene_id": row["scene_id"], "session_id": row["session_id"],
                             "turn": row["turn"], "kind": "message_exchange", "ts": row["ts"],
                             "source_event_ids": row["source_event_ids"], "extraction_user_text": "",
-                            "extraction_assistant_text": "Recorded.", "messages": []}
+                            "raw_events": [{"event_id": event_id} for event_id in row["source_event_ids"]],
+                            "extraction_assistant_text": "Recorded.",
+                            "messages": [{"role": "assistant", "content": "Recorded."}]}
                     scene = scenes[row["scene_id"]]
                     scene["extraction_user_text"] += row["text"] + "\n"
                     scene["messages"].append({"role": "user", "content": row["text"]})
                 scene_repo.append_scenes(list(scenes.values()))
+                repo.append_memories(rows)
                 repositories[agent] = SqliteMemoryRepository(db, initialize=False)
                 scene_repositories[agent] = SqliteSceneRepository(db, initialize=False)
             bootstrap.append({"case": case["id"], "ms": (time.perf_counter()-started)*1000,

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from tests.provenance_fixture import seed_and_append
 
 from pathlib import Path
 from copy import deepcopy
@@ -457,7 +458,7 @@ def test_foreign_query_preserves_legacy_state_when_ids_collide(tmp_path: Path):
     memory_id = "shared-session:1:0"
     active = SqliteMemoryRepository(tmp_path / "codex.db")
     foreign = SqliteMemoryRepository(tmp_path / "pi.db")
-    active.append_memories([
+    seed_and_append(active, [
         memory(
             memory_id,
             "active local record",
@@ -468,7 +469,7 @@ def test_foreign_query_preserves_legacy_state_when_ids_collide(tmp_path: Path):
             tau=0.20,
         )
     ])
-    foreign.append_memories([
+    seed_and_append(foreign, [
         memory(
             memory_id,
             "foreign target record",
@@ -513,7 +514,7 @@ def test_foreign_query_preserves_legacy_state_when_ids_collide(tmp_path: Path):
 def test_active_query_preserves_legacy_state_without_learning(tmp_path: Path):
     memory_id = "active-session:1:0"
     active = SqliteMemoryRepository(tmp_path / "codex.db")
-    active.append_memories([
+    seed_and_append(active, [
         memory(
             memory_id,
             "active target record",
@@ -686,12 +687,16 @@ def test_namespace_path_is_canonical_and_rejects_traversal(tmp_path: Path):
         namespace_memory_db_path("../escape", tmp_path)
 
 
-def test_recent_recall_keeps_active_dedup_buffer(monkeypatch):
+def test_recent_recall_keeps_active_dedup_buffer(monkeypatch, tmp_path):
     # No injected repository: this models the genuine live active namespace
     # path where the process-local buffer is part of recent recall.
     monkeypatch.setattr("app.retrieval_pipeline.federated.get_memory_repository", lambda: MemoryRepo())
     recall = FederatedRecall(active_agent="codex")
-    buffered = memory("pending", "fresh pending memory")
+    buffered = memory("pending", "fresh pending memory", scene_id="buffer-scene")
+    from app.storage.scenes import SqliteSceneRepository
+    scene_repo = SqliteSceneRepository(tmp_path / "buffer.db")
+    scene_repo.append_scenes([{"scene_id": "buffer-scene", "session_id": "s", "turn": 1}])
+    monkeypatch.setattr(recall, "_scene_repository", lambda _: scene_repo)
     monkeypatch.setattr(
         "app.save_pipeline.dedup_buffer.peek_dedup_buffer",
         lambda **kwargs: [{**buffered, "_buffer_ts": buffered["ts"]}],
@@ -826,11 +831,11 @@ def test_missing_namespace_does_not_create_files(tmp_path: Path):
 
 def test_uninitialized_sqlite_namespace_adapter_is_read_only(tmp_path: Path):
     db_path = tmp_path / "present.db"
-    SqliteMemoryRepository(db_path).append_memories([])
+    seed_and_append(SqliteMemoryRepository(db_path), [])
     adapter = SqliteMemoryRepository(db_path, initialize=False)
 
     with pytest.raises(sqlite3.OperationalError):
-        adapter.append_memories([memory("s:1:0", "must not write")])
+        seed_and_append(adapter, [memory("s:1:0", "must not write")])
     assert adapter.get_recent_memories() == []
 
 

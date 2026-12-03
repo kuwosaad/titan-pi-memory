@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import tempfile
 import unittest
 from pathlib import Path
@@ -394,7 +395,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_packet_reports_unprocessed_remaining_for_processor_and_window(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _records())
 
             packet = build_evidence_packet(
                 processor_version=PROCESSOR_VERSION,
@@ -413,7 +414,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_date_bounds_filter_unprocessed_seeds_before_limit_but_keep_older_context(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _records())
 
             packet = build_evidence_packet(
                 processor_version=PROCESSOR_VERSION,
@@ -456,12 +457,12 @@ class PatternMinerTests(unittest.TestCase):
                 )
 
             baseline_db = Path(tmp_dir) / "baseline.db"
-            SqliteMemoryRepository(baseline_db).append_memories(records)
+            seed_and_append(SqliteMemoryRepository(baseline_db), records)
             baseline = build_packet(baseline_db)
 
             bounded_db = Path(tmp_dir) / "bounded.db"
             records_with_future = [*records, future_record]
-            SqliteMemoryRepository(bounded_db).append_memories(records_with_future)
+            seed_and_append(SqliteMemoryRepository(bounded_db), records_with_future)
             packet = build_packet(bounded_db)
 
             self.assertEqual(packet, baseline)
@@ -509,7 +510,7 @@ class PatternMinerTests(unittest.TestCase):
                     },
                 ]
             )
-            SqliteMemoryRepository(sqlite_file).append_memories(records)
+            seed_and_append(SqliteMemoryRepository(sqlite_file), records)
 
             packet = build_evidence_packet(
                 processor_version=PROCESSOR_VERSION,
@@ -532,7 +533,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_snapshot_cutoff_excludes_patterns_created_after_cutoff(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_contradiction_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _contradiction_records())
             PatternStore(sqlite_file).create_pattern(
                 Pattern(
                     id="pattern:old",
@@ -581,7 +582,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_snapshot_cutoff_finds_old_pattern_beyond_newest_pattern_limit(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_contradiction_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _contradiction_records())
             store = PatternStore(sqlite_file)
             store.create_pattern(
                 Pattern(
@@ -633,7 +634,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_serialized_evidence_preserves_memory_provenance(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_records()[:1])
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _records()[:1])
 
             packet = build_evidence_packet(
                 processor_version=PROCESSOR_VERSION,
@@ -654,7 +655,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_build_evidence_packet_from_unprocessed_memories_with_related_context(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _records())
             ledger = PatternProcessingLedger(sqlite_file)
             run = ledger.start_run(
                 processor_version=PROCESSOR_VERSION,
@@ -694,7 +695,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_adaptive_packet_prioritizes_high_signal_memories(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_adaptive_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _adaptive_records())
 
             packet = build_evidence_packet(
                 processor_version=PROCESSOR_VERSION,
@@ -711,7 +712,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_high_signal_packet_orders_by_signal_score_not_chronology(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_high_signal_order_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _high_signal_order_records())
 
             packet = build_evidence_packet(
                 processor_version=PROCESSOR_VERSION,
@@ -729,7 +730,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_scene_packet_preserves_causal_order(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_scene_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _scene_records())
 
             packet = build_evidence_packet(
                 processor_version=PROCESSOR_VERSION,
@@ -748,7 +749,7 @@ class PatternMinerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
             records = _semantic_cluster_records()
-            SqliteMemoryRepository(sqlite_file).append_memories(records)
+            seed_and_append(SqliteMemoryRepository(sqlite_file), records)
             ledger = PatternProcessingLedger(sqlite_file)
             run = ledger.start_run(
                 processor_version=PROCESSOR_VERSION,
@@ -800,7 +801,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_entity_packet_groups_repeated_entity_with_processed_context(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_entity_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _entity_records())
             ledger = PatternProcessingLedger(sqlite_file)
             run = ledger.start_run(
                 processor_version=PROCESSOR_VERSION,
@@ -831,7 +832,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_bridge_packet_uses_cortex_bridge_analysis(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_bridge_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _bridge_records())
             ledger = PatternProcessingLedger(sqlite_file)
             run = ledger.start_run(
                 processor_version=PROCESSOR_VERSION,
@@ -899,7 +900,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_contradiction_packet_uses_cortex_tensions(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_contradiction_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _contradiction_records())
             ledger = PatternProcessingLedger(sqlite_file)
             run = ledger.start_run(
                 processor_version=PROCESSOR_VERSION,
@@ -956,7 +957,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_adaptive_packet_can_auto_select_contradiction(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_contradiction_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _contradiction_records())
             ledger = PatternProcessingLedger(sqlite_file)
             run = ledger.start_run(
                 processor_version=PROCESSOR_VERSION,
@@ -1011,7 +1012,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_contradiction_packet_keeps_unselected_endpoint_as_context(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_contradiction_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _contradiction_records())
             cluster_payload = {
                 "clusters": [
                     {"cluster_id": 1, "connection_count": 2, "avg_similarity": 0.84, "memory_ids": ["tension-old:1:0", "tension-new:1:0"]},
@@ -1054,7 +1055,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_contradiction_packet_includes_existing_pattern_context(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_contradiction_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _contradiction_records())
             PatternStore(sqlite_file).create_pattern(
                 Pattern(
                     id="pattern:validation-add",
@@ -1134,7 +1135,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_old_chronological_packet_still_works_as_fallback(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _records())
 
             packet = build_evidence_packet(
                 processor_version=PROCESSOR_VERSION,
@@ -1151,7 +1152,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_evidence_packet_does_not_mark_memories_processed(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _records())
             ledger = PatternProcessingLedger(sqlite_file)
             before = ledger.status(processor_version=PROCESSOR_VERSION, processor_config_hash=CONFIG_HASH)
 
@@ -1170,7 +1171,7 @@ class PatternMinerTests(unittest.TestCase):
     def test_new_processor_version_can_reprocess_old_memories(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _records())
             ledger = PatternProcessingLedger(sqlite_file)
             run = ledger.start_run(
                 processor_version=PROCESSOR_VERSION,

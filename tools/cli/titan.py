@@ -55,6 +55,7 @@ CLAUDE_MARKETPLACE_DIR = Path.home() / ".titan" / "claude-marketplace"
 CLAUDE_MARKETPLACE_PATH = CLAUDE_MARKETPLACE_DIR / ".claude-plugin" / "marketplace.json"
 DEFAULT_GRAPH_PORT = 8010
 _explicit_titan_home = os.getenv("TITAN_HOME")
+_explicit_titan_base_dir = os.getenv("TITAN_BASE_DIR")
 _default_home = Path.home() / ".titan"
 TITAN_HOME = Path(_explicit_titan_home or str(_default_home)).expanduser()
 os.environ.setdefault("TITAN_BASE_DIR", str(TITAN_HOME))
@@ -3409,9 +3410,86 @@ def run_scene_backfill_evidence(*, agent: str = DEFAULT_AGENT_NAME, apply: bool 
     return 0
 
 
+def run_verify(args: argparse.Namespace) -> int:
+    from app.storage.verify import verify_store
+    from app.runtime.context import RuntimeContext
+
+    active_home = TITAN_HOME.resolve()
+    active_name = os.getenv("TITAN_AGENT_NAME", "").strip()
+    is_agent_home = active_home.parent.name == "agents"
+    shared_home = active_home.parent.parent if is_agent_home else active_home
+
+    if args.all:
+        homes = [("shared", shared_home, False)]
+        agents_dir = shared_home / "agents"
+        if agents_dir.is_dir():
+            homes.extend((p.name, p, False) for p in sorted(agents_dir.iterdir()) if p.is_dir())
+        # An explicit DB path belongs to the current runtime, not every agent.
+        if os.getenv("TITAN_MEMORY_DB_PATH") or (_explicit_titan_base_dir and
+                                                  Path(_explicit_titan_base_dir).expanduser().resolve() != active_home):
+            homes.append((active_name or "current", active_home, True))
+    elif args.agent:
+        name = _normalize_agent_name(args.agent)
+        active_match = (is_agent_home and active_home.name == name) or (
+            bool(_explicit_titan_home) and not is_agent_home and active_name == name
+            and not (active_home / "agents").is_dir()
+        )
+        homes = [(name, active_home if active_match else shared_home / "agents" / name, active_match)]
+    else:
+        has_active_override = bool(
+            os.getenv("TITAN_MEMORY_DB_PATH") or is_agent_home
+            or (_explicit_titan_base_dir and Path(_explicit_titan_base_dir).expanduser().resolve() != shared_home)
+            or (_explicit_titan_home and not (active_home / "agents").is_dir())
+        )
+        homes = ([(active_name or DEFAULT_AGENT_NAME, active_home, True)] if has_active_override
+                 else [(DEFAULT_AGENT_NAME, shared_home / "agents" / DEFAULT_AGENT_NAME, False)])
+
+    results = []
+    seen_paths = set()
+    for name, home, use_active_overrides in homes:
+        base_dir = _explicit_titan_base_dir if use_active_overrides and _explicit_titan_base_dir else str(home)
+        env = {**os.environ, "TITAN_HOME": str(home), "TITAN_BASE_DIR": base_dir, "TITAN_AGENT_NAME": name}
+        if not use_active_overrides:
+            env.pop("TITAN_MEMORY_DB_PATH", None)
+        context = RuntimeContext.from_environment(environ=env)
+        json_path = context.base_dir / "out" / "memories" / "memories.json"
+        paths = [path for path in (context.memory_db_path, json_path) if path.is_file()]
+        if not paths:
+            paths = [json_path if context.memory_backend == "json" else context.memory_db_path]
+        for path in paths:
+            if args.all and not path.is_file():
+                continue
+            if path.resolve() in seen_paths:
+                continue
+            seen_paths.add(path.resolve())
+            results.append({"agent": name, **verify_store(path)})
+    if not results:
+        if args.json_output:
+            print(json.dumps({"stores": [], "error": "no memory stores found"}))
+        else:
+            print("[titan] No memory stores found.")
+        return 1
+    if args.json_output:
+        print(json.dumps({"stores": results}, indent=2))
+    else:
+        for result in results:
+            print(f"{result['agent']}: {result['checked']} checked, {result['legacy_unprovable']} legacy unprovable, {len(result['failures'])} failures")
+            if result.get("error"):
+                print(f"  {result['error']}")
+            for failure in result["failures"]:
+                print(f"  {failure['id']}: {failure['reason']}")
+    return int(any(result.get("error") or result["failures"] for result in results))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="titan", description="Titan CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    verify_parser = subparsers.add_parser("verify", help="Check memory provenance in stored scenes")
+    verify_group = verify_parser.add_mutually_exclusive_group()
+    verify_group.add_argument("--agent", help="Agent to inspect (default: opencode).")
+    verify_group.add_argument("--all", action="store_true", help="Inspect all agent stores.")
+    verify_parser.add_argument("--json", action="store_true", dest="json_output", help="Print machine-readable results.")
 
     setup_parser = subparsers.add_parser("setup", help="Set up Titan end-to-end for an agent")
     setup_parser.add_argument("agent", nargs="?", default=DEFAULT_AGENT_NAME, help="Agent to set up (default: opencode).")
@@ -3572,6 +3650,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "verify":
+        return run_verify(args)
     if args.command == "setup":
         normalized_setup_agent = _normalize_agent_name(args.agent)
         terminal_options = (args.terminal or args.non_interactive or args.dry_run or args.verify

@@ -201,7 +201,6 @@ def worker(args):
                 db = case_home / "agents" / agent / "out/memories/memory_store.db"
                 repo = SqliteMemoryRepository(db)
                 agent_rows = [row for row in rows if row["source_agent"] == agent]
-                repo.append_memories(agent_rows)
                 scene_repo = SqliteSceneRepository(db)
                 scenes = {}
                 for row in agent_rows:
@@ -209,12 +208,15 @@ def worker(args):
                     if key not in scenes:
                         scenes[key] = {"scene_id": key, "session_id": row["session_id"], "turn": row["turn"],
                             "kind": "message_exchange", "ts": row["ts"], "source_event_ids": [],
-                            "extraction_user_text": "", "extraction_assistant_text": "Recorded.", "messages": []}
+                            "extraction_user_text": "", "extraction_assistant_text": "Recorded.", "raw_events": [],
+                            "messages": [{"role": "assistant", "content": "Recorded."}]}
                     scene = scenes[key]
                     scene["source_event_ids"] = list(dict.fromkeys(scene["source_event_ids"]+row["source_event_ids"]))
+                    scene["raw_events"] = [{"event_id": event_id} for event_id in scene["source_event_ids"]]
                     scene["extraction_user_text"] += row["text"]+"\n"
                     scene["messages"].append({"role": "user", "content": row["text"]})
                 scene_repo.append_scenes(list(scenes.values()))
+                repo.append_memories(agent_rows)
             seeds.append({"case": case["id"], "ms": (time.perf_counter()-start)*1000})
             filters = case.get("filters", {})
             for budget, max_chars in (("native700", params["max_chars"]), ("roomy2000", params["diagnostic_max_chars"])):

@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import sqlite3
 import tempfile
 import unittest
@@ -103,7 +104,7 @@ class PatternApiTests(unittest.TestCase):
     def test_pattern_create_rejects_non_candidate_status(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
             payload = _pattern_payload()
             payload["status"] = "accepted"
 
@@ -117,7 +118,7 @@ class PatternApiTests(unittest.TestCase):
     def test_pattern_api_create_list_get_accept_reject(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
 
             with patch("app.patterns.api.resolve_pattern_db_path", return_value=sqlite_file):
                 client = TestClient(app)
@@ -142,7 +143,7 @@ class PatternApiTests(unittest.TestCase):
     def test_accepted_pattern_can_be_restored_to_candidate_but_other_statuses_cannot(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
 
             with patch("app.patterns.api.resolve_pattern_db_path", return_value=sqlite_file):
                 client = TestClient(app, raise_server_exceptions=False)
@@ -160,7 +161,7 @@ class PatternApiTests(unittest.TestCase):
     def test_pattern_create_rejects_insufficient_support_evidence(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
             payload = _pattern_payload()
             payload["evidence"] = payload["evidence"][:1]
 
@@ -174,7 +175,7 @@ class PatternApiTests(unittest.TestCase):
     def test_pattern_status_and_mark_processed_use_current_processor_identity(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
 
             with patch("app.patterns.api.resolve_pattern_db_path", return_value=sqlite_file):
                 client = TestClient(app)
@@ -197,7 +198,7 @@ class PatternApiTests(unittest.TestCase):
     def test_pattern_status_reports_v2_reprocessing_available(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
             ledger = PatternProcessingLedger(sqlite_file)
             run = ledger.start_run(
                 processor_version="pattern-miner-v1",
@@ -230,7 +231,7 @@ class PatternApiTests(unittest.TestCase):
     def test_evidence_packet_route_returns_unprocessed_batch_without_marking(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
 
             with patch("app.patterns.api.resolve_pattern_db_path", return_value=sqlite_file):
                 client = TestClient(app)
@@ -250,7 +251,7 @@ class PatternApiTests(unittest.TestCase):
     def test_evidence_packet_route_applies_date_bounds_and_preserves_provenance(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
 
             with patch("app.patterns.api.resolve_pattern_db_path", return_value=sqlite_file):
                 client = TestClient(app)
@@ -276,7 +277,7 @@ class PatternApiTests(unittest.TestCase):
     def test_evidence_packet_route_reports_unprocessed_remaining(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
 
             with patch("app.patterns.api.resolve_pattern_db_path", return_value=sqlite_file):
                 client = TestClient(app)
@@ -299,7 +300,7 @@ class PatternApiTests(unittest.TestCase):
     def test_pattern_application_outcome_can_be_updated_and_listed(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
 
             with patch("app.patterns.api.resolve_pattern_db_path", return_value=sqlite_file):
                 client = TestClient(app)
@@ -332,7 +333,7 @@ class PatternApiTests(unittest.TestCase):
             records = _memory_records()
             records[1]["text"] = "Bug fixed by validating evidence packet mode handling."
             records[1]["type"] = "issue"
-            SqliteMemoryRepository(sqlite_file).append_memories(records)
+            seed_and_append(SqliteMemoryRepository(sqlite_file), records)
 
             with patch("app.patterns.api.resolve_pattern_db_path", return_value=sqlite_file), patch(
                 "app.patterns.api.load_settings",
@@ -353,8 +354,9 @@ class PatternApiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
             records = _memory_records()
-            records[0]["scene_id"] = ""
-            SqliteMemoryRepository(sqlite_file).append_memories(records)
+            seed_and_append(SqliteMemoryRepository(sqlite_file), records)
+            with sqlite_connection(sqlite_file) as conn:
+                conn.execute("UPDATE memories SET scene_id='' WHERE id=?", (records[0]["id"],))
             payload = _pattern_payload()
             payload["evidence"] = [
                 {"memory_id": "s1:1:0", "role": "support", "score": 0.9},
@@ -388,7 +390,7 @@ class PatternApiTests(unittest.TestCase):
     def test_mark_processed_auto_run_is_closed_on_failure(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
 
             with patch("app.patterns.api.resolve_pattern_db_path", return_value=sqlite_file):
                 client = TestClient(app, raise_server_exceptions=False)

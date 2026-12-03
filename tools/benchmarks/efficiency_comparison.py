@@ -260,6 +260,7 @@ def _seed_memories(args: argparse.Namespace) -> dict[str, Any]:
     _install_root(args.root)
     import numpy as np
     from app.storage.memories import SqliteMemoryRepository
+    from app.storage.scenes import SqliteSceneRepository
 
     # Match the earlier bbb454b -> ee6d634 fixture exactly: one RNG creates the
     # centers, then continues through row noise and synthetic words.
@@ -308,6 +309,21 @@ def _seed_memories(args: argparse.Namespace) -> dict[str, Any]:
                 ),
             }
         )
+    # Both benchmark arms read this same fixture. Persist the synthetic source
+    # before its derived memories so the scene contract holds on either arm.
+    scenes = []
+    for row in rows:
+        provenance = row.get("provenance") or {}
+        user = str(provenance.get("user") or row["text"])
+        assistant = str(provenance.get("assistant") or "")
+        scenes.append({"scene_id": row["scene_id"], "session_id": row["session_id"],
+                       "turn": row["turn"], "kind": "message_exchange", "ts": row["ts"],
+                       "source_event_ids": row["source_event_ids"],
+                       "raw_events": [{"event_id": event_id} for event_id in row["source_event_ids"]],
+                       "messages": ([{"role": "user", "content": user}]
+                                    + ([{"role": "assistant", "content": assistant}] if assistant else [])),
+                       "extraction_user_text": user, "extraction_assistant_text": assistant})
+    SqliteSceneRepository(args.db).append_scenes(scenes)
     repository.append_memories(rows)
     with repository._connect() as connection:
         connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")

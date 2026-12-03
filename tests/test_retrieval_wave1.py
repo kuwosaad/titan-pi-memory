@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -128,7 +129,7 @@ class Fts5IntegrationTests(unittest.TestCase):
             db_path = Path(tmp_dir) / "memory_store.db"
             repo = SqliteMemoryRepository(db_path)
 
-            repo.append_memories([
+            seed_and_append(repo, [
                 {
                     "id": "s1:1:0",
                     "text": "We completed the t3code pi provider integration.",
@@ -168,7 +169,7 @@ class Fts5IntegrationTests(unittest.TestCase):
             db_path = Path(tmp_dir) / "memory_store.db"
             repo = SqliteMemoryRepository(db_path)
 
-            repo.append_memories([
+            seed_and_append(repo, [
                 {
                     "id": "s1:1:0",
                     "text": "Remember to always use snake_case.",
@@ -206,7 +207,7 @@ class Fts5IntegrationTests(unittest.TestCase):
             db_path = Path(tmp_dir) / "memory_store.db"
             repo = SqliteMemoryRepository(db_path)
 
-            repo.append_memories([
+            seed_and_append(repo, [
                 {
                     "id": "s1:1:0",
                     "text": "Use event_id for dedupe.",

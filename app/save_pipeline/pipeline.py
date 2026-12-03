@@ -145,7 +145,32 @@ def run_memory_pipeline_outcome(
 ) -> Dict[str, Any]:
     if derivation_version is not None and (not isinstance(derivation_version, str) or not derivation_version.strip() or scene is None):
         raise ValueError("derivation_version requires a nonempty string and an original scene")
-
+    if scene is None:
+        # A direct call can supply conversation text as partial scene evidence.
+        # IDs, when supplied, must address real events in this session.
+        requested_ids = list(dict.fromkeys(str(value).strip() for value in (source_event_ids or []) if str(value).strip()))
+        raw_events = []
+        if requested_ids:
+            events_by_id = {str(event.get("event_id") or ""): event for event in load_events_for_session(session_id)}
+            if any(event_id not in events_by_id for event_id in requested_ids):
+                raise ValueError("source_event_ids must identify events in the session ledger")
+            raw_events = _scene_raw_events(*(events_by_id[event_id] for event_id in requested_ids))
+            if {str(event.get("event_id") or "") for event in raw_events} != set(requested_ids):
+                raise ValueError("source_event_ids must identify scene evidence events")
+            messages = _scene_message_projection(raw_events, {})
+            for role, text in (("user", user_text), ("assistant", assistant_text)):
+                if text.strip() and text not in "\n\n".join(message.content for message in messages if message.role == role):
+                    raise ValueError(f"{role} text must appear in the supplied source events")
+        else:
+            messages = [SceneMessage(role=role, content=text) for role, text in
+                        (("user", user_text), ("assistant", assistant_text)) if text.strip()]
+        scene = Scene(
+            scene_id=_make_scene_id(session_id, (requested_ids or [None])[-1], turn),
+            session_id=session_id, turn=turn, kind="message_exchange",
+            source_event_ids=requested_ids, raw_events=raw_events, messages=messages,
+            extraction_user_text=user_text, extraction_assistant_text=assistant_text,
+            ts=datetime.now().astimezone().isoformat(),
+        )
     # Core save stage: extract -> embed -> persist memory records.
     # Raw-fragment fallback is a legacy opt-in. Ingestion always disables it;
     # valid empty extraction is authoritative and provider failures are retried.
@@ -286,9 +311,9 @@ def run_memory_pipeline_outcome(
                         ("text", "subject", "scope", "attribute", "provenance", "source_event_ids"))):
                 record["correction_target"] = prior["correction_target"]
                 record["correction_evidence"] = prior["correction_evidence"]
-    records = append_memories(records)
-    if scene is not None and persist_scene:
+    if persist_scene:
         append_scene(scene)
+    records = append_memories(records)
     _complete_corrections(repository, records, source)
     return {"records": records, "fallback_used": fallback_used, "skipped_low_signal": False, "skip_reason": None}
 

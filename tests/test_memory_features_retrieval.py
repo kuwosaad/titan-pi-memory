@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import pytest
 
 from app.retrieval_pipeline.brief import build_memory_notes
@@ -31,7 +32,7 @@ def fact(turn, text, **extra):
 def test_current_and_historical_queries(memory_repo):
     old = fact(1, 'database choice postgres')
     new = fact(2, 'database choice sqlite replaces postgres')
-    memory_repo.append_memories([old, new])
+    seed_and_append(memory_repo, [old, new])
     record_supersession(memory_repo, source='agent', old_id=old['id'], new_id=new['id'],
                         evidence='database choice sqlite replaces postgres')
     current = retrieve_memories('database choice', repository=memory_repo, source_agent='agent')
@@ -44,7 +45,7 @@ def test_current_and_historical_queries(memory_repo):
 def test_occurrence_date_excludes_unknown_but_explicit_capture_dates_remain_compatible(memory_repo):
     backfill = fact(1, 'project event', event_date='2025-01-12')
     unknown = fact(2, 'project unknown')
-    memory_repo.append_memories([backfill, unknown])
+    seed_and_append(memory_repo, [backfill, unknown])
     event = retrieve_memories('2025-01-12', repository=memory_repo, source_agent='agent')
     assert [h['memory']['id'] for h in event] == [backfill['id']]
     capture = retrieve_memories('project', repository=memory_repo, source_agent='agent', date_from='2026-11-01', date_to='2026-11-01')
@@ -73,7 +74,7 @@ def test_federated_source_passage_without_facts_or_embedding_calls(tmp_path, mon
 def test_source_does_not_displace_current_fact(memory_repo, tmp_path):
     old = fact(1, 'database choice postgres')
     new = fact(2, 'database choice sqlite replaces postgres')
-    memory_repo.append_memories([old, new])
+    seed_and_append(memory_repo, [old, new])
     record_supersession(memory_repo, source='agent', old_id=old['id'], new_id=new['id'],
                         evidence='database choice sqlite replaces postgres')
     scenes = JsonSceneRepository(tmp_path / 'scenes.json')
@@ -87,7 +88,7 @@ def test_source_does_not_displace_current_fact(memory_repo, tmp_path):
 
 @pytest.mark.parametrize('query', ['project file-2025-01-12.txt', 'project after 2025-01-12', 'project 2025-99-99'])
 def test_date_mentions_do_not_silently_filter_facts(memory_repo, query):
-    memory_repo.append_memories([fact(1, 'project choice')])
+    seed_and_append(memory_repo, [fact(1, 'project choice')])
     hits = retrieve_memories(query, repository=memory_repo, source_agent='agent')
     assert [hit['memory']['text'] for hit in hits] == ['project choice']
 
@@ -113,7 +114,7 @@ def test_occurrence_filter_retries_after_session_bias(memory_repo, monkeypatch):
     })
     unknown = fact(1, 'project unknown')
     matching = fact(2, 'project launch', session_id='other', event_date='2025-01-12')
-    memory_repo.append_memories([unknown, matching])
+    seed_and_append(memory_repo, [unknown, matching])
     hits = retrieve_memories('2025-01-12', repository=memory_repo, source_agent='agent', session_id='s')
     assert [hit['memory']['id'] for hit in hits] == [matching['id']]
 

@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import tempfile
 import unittest
 from pathlib import Path
@@ -139,7 +140,7 @@ class PatternStoreTests(unittest.TestCase):
     def test_create_list_evidence_and_update_status(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
             store = PatternStore(sqlite_file)
             pattern = _pattern()
             evidence = [
@@ -163,7 +164,7 @@ class PatternStoreTests(unittest.TestCase):
     def test_create_pattern_rejects_missing_evidence_memory(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
             store = PatternStore(sqlite_file)
             pattern = _pattern()
 
@@ -176,7 +177,7 @@ class PatternStoreTests(unittest.TestCase):
     def test_processing_ledger_marks_memories_by_processor_version_and_config(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
             ledger = PatternProcessingLedger(sqlite_file)
 
             run = ledger.start_run(processor_version="pattern-miner-v1", processor_config_hash="abc", mode="backfill")
@@ -206,7 +207,7 @@ class PatternStoreTests(unittest.TestCase):
     def test_processing_ledger_compares_timezone_aware_bounds_by_instant(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
             ledger = PatternProcessingLedger(sqlite_file)
 
             bounds = {

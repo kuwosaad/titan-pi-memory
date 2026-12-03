@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,7 +56,7 @@ class PatternRetrievalTests(unittest.TestCase):
     def test_accepted_matching_pattern_is_retrieved(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
             store = PatternStore(sqlite_file)
             pattern = _pattern(status="accepted")
             store.create_pattern(pattern, _evidence(pattern.id), min_support_evidence=3)
@@ -70,7 +71,7 @@ class PatternRetrievalTests(unittest.TestCase):
     def test_candidate_rejected_and_unrelated_patterns_do_not_return(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
             store = PatternStore(sqlite_file)
             for status in ["candidate", "rejected"]:
                 pattern = _pattern(status=status, title=f"{status} billing pattern")
@@ -94,7 +95,7 @@ class PatternRetrievalTests(unittest.TestCase):
     def test_trigger_overlap_sorts_before_weaker_keyword_overlap(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             sqlite_file = Path(tmp_dir) / "memory_store.db"
-            SqliteMemoryRepository(sqlite_file).append_memories(_memory_records())
+            seed_and_append(SqliteMemoryRepository(sqlite_file), _memory_records())
             store = PatternStore(sqlite_file)
             weak = Pattern(
                 title="Dashboard changes need state checks",

@@ -78,6 +78,8 @@ class OptionalKindTests(unittest.TestCase):
                           extraction_user_text='I prefer direct answers.',
                           extraction_assistant_text='I will keep answers direct.',
                           messages=[SceneMessage(role='user', content='I prefer direct answers.', event_id='u1')])
+            from app.storage.scenes import SqliteSceneRepository
+            SqliteSceneRepository(home / 'memories.db').append_scenes([scene.model_dump()])
             with patch.dict(os.environ, env), \
                  patch('app.storage.memories.get_memory_repository', return_value=repo), \
                  patch.object(pipeline, 'get_extraction_adapter', return_value=Adapter([proposal(memory_kind='preference', evidence_refs=['m1'])])), \

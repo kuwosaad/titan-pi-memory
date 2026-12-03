@@ -1,3 +1,4 @@
+from tests.provenance_fixture import seed_and_append
 import unittest
 import json
 import math
@@ -73,7 +74,7 @@ class BuildGraphTests(unittest.TestCase):
     def _store(self, agent: str, memories: list[dict]) -> Path:
         path = self.home / "agents" / agent / "out" / "memories" / "memory_store.db"
         path.parent.mkdir(parents=True, exist_ok=True)
-        SqliteMemoryRepository(path).append_memories(memories)
+        seed_and_append(SqliteMemoryRepository(path), memories)
         return path
 
     def _payload(self, html):
