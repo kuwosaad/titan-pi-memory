@@ -1,9 +1,9 @@
 import { cleanValue, redact, isBlocked, strictMode } from "./secret_detector"
 export { redact } from "./secret_detector"
 import { namespaceEnvironment } from "./namespace"
-import { chmodSync, closeSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from "node:fs"
+import { constants, closeSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 type AnyRecord = Record<string, any>
 
@@ -206,11 +206,27 @@ function idleEvent(sessionId: string, records: AnyRecord[]): AnyRecord | undefin
   })
 }
 
+function privateDirectory(directory: string): void {
+  mkdirSync(dirname(directory), { recursive: true, mode: 0o700 })
+  try { mkdirSync(directory, { mode: 0o700 }) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+  }
+  if (lstatSync(directory).isSymbolicLink()) throw new Error(`Refusing symbolic link: ${directory}`)
+  if (process.platform === "win32") return
+  const fd = openSync(directory, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+  try {
+    const info = fstatSync(fd)
+    if (!info.isDirectory() || info.uid !== process.geteuid?.()) throw new Error(`Unsafe directory: ${directory}`)
+    if (process.platform !== "win32") fchmodSync(fd, 0o700)
+  } finally { closeSync(fd) }
+}
+
 export function writeBatch(sessionId: string, events: AnyRecord[]): void {
   if (events.length === 0) return
-  const directory = namespaceEnvironment().TITAN_SPOOL_DIR
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  chmodSync(directory, 0o700)
+  const namespace = namespaceEnvironment()
+  const directory = namespace.TITAN_SPOOL_DIR
+  privateDirectory(namespace.TITAN_HOME)
+  privateDirectory(directory)
   const sessionHash = createHash("sha256").update(sessionId).digest("hex").slice(0, 16)
   batchSequence = (batchSequence + 1) % 1_000_000
   const createdAt = String(Date.now()).padStart(13, "0")
@@ -229,7 +245,7 @@ export function writeBatch(sessionId: string, events: AnyRecord[]): void {
   try {
     fd = openSync(temporary, "wx", 0o600)
     writeSync(fd, contents, undefined, "utf8")
-    chmodSync(temporary, 0o600)
+    if (process.platform !== "win32") fchmodSync(fd, 0o600)
     closeSync(fd)
     fd = undefined
     renameSync(temporary, target)

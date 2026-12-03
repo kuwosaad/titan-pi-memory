@@ -145,12 +145,11 @@ def _validate(data, *, agents=AGENTS):
 def _save_providers(data):
     agent = data['agent']
     home = titan.resolve_agent_titan_home(agent)
-    home.mkdir(parents=True, exist_ok=True)
-    env_path = home / '.env'
-    fd = os.open(env_path, os.O_WRONLY | os.O_CREAT, 0o600)
-    os.close(fd)
-    os.chmod(env_path, 0o600)
     titan.bootstrap_agent_home(agent)
+    env_path = home / '.env'
+    from app.storage.permissions import open_private_append
+    with open_private_append(env_path):
+        pass
     configs = {}
     env = titan._read_agent_effective_env(home, {})
     for kind in ('extraction', 'embedding'):

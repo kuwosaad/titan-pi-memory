@@ -7,7 +7,8 @@ import tempfile
 import threading
 from typing import Any, Dict, Iterable
 
-from .sessions import OUT_DIR
+from .sessions import OUT_DIR, atomic_write_text
+from .permissions import secure_directory
 
 
 NOTES_DIR = OUT_DIR / "memory_notes"
@@ -54,8 +55,9 @@ def _is_hidden_metadata_memory(record: Dict[str, Any]) -> bool:
 
 
 def ensure_note_dirs() -> None:
-    ROUGH_NOTES_DIR.mkdir(parents=True, exist_ok=True)
-    LEARNINGS_NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    secure_directory(NOTES_DIR)
+    secure_directory(ROUGH_NOTES_DIR)
+    secure_directory(LEARNINGS_NOTES_DIR)
 
 
 def append_memory_notes(records: Iterable[Dict[str, Any]]) -> None:
@@ -74,10 +76,12 @@ def append_memory_notes(records: Iterable[Dict[str, Any]]) -> None:
         ensure_note_dirs()
 
         for target, target_records in by_target.items():
-            target.touch(exist_ok=True)
-            if target.stat().st_size == 0:
-                header = f"# {target.stem} {target.parent.name} notes\n\n"
-                target.write_text(header, encoding="utf-8")
+            if target.is_symlink():
+                raise OSError(f"Refusing symbolic link: {target}")
+            if target.exists() and target.stat().st_nlink != 1:
+                raise OSError(f"Refusing hard-linked note: {target}")
+            if not target.exists() or target.stat().st_size == 0:
+                atomic_write_text(target, f"# {target.stem} {target.parent.name} notes\n\n")
 
             existing = target.read_text(encoding="utf-8")
             known_ids = set(_MEMORY_MARKER_RE.findall(existing))

@@ -62,6 +62,7 @@ os.environ.setdefault("TITAN_BASE_DIR", str(TITAN_HOME))
 
 from app.runtime.mcp_tools import CORE_MCP_TOOLS
 from app.storage.models import TracePacketRequest
+from app.storage.permissions import private_mkdir, private_tree, repair_private_tree, secure_directory
 from tools.cli import titan_voice as voice
 from tools.opencode.install_plugin import InstallScope, install_opencode_plugin
 
@@ -125,13 +126,26 @@ def resolve_agent_titan_home(agent: Optional[str] = None) -> Path:
 
 def bootstrap_agent_home(agent: Optional[str] = None) -> Path:
     agent_home = resolve_agent_titan_home(agent)
-    agent_home.mkdir(parents=True, exist_ok=True)
+    if not _explicit_titan_home:
+        secure_directory(TITAN_HOME)
+        if agent:
+            secure_directory(TITAN_HOME / "agents")
+        shared_issues = repair_private_tree(TITAN_HOME / ".env")
+        if shared_issues:
+            raise OSError("Cannot secure Titan data: " + "; ".join(shared_issues))
+    secure_directory(agent_home)
+    issues = repair_private_tree(agent_home)
+    if issues:
+        raise OSError("Cannot secure Titan data: " + "; ".join(issues))
 
     shared_env = TITAN_HOME / ".env"
     agent_env = agent_home / ".env"
     if agent and agent_home != TITAN_HOME and shared_env.exists():
         if not agent_env.exists():
-            shutil.copyfile(shared_env, agent_env)
+            with shared_env.open("rb") as source:
+                fd = os.open(agent_env, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                with os.fdopen(fd, "wb") as target:
+                    shutil.copyfileobj(source, target)
         else:
             shared_values = load_env_file(shared_env)
             agent_values = load_env_file(agent_env)
@@ -228,7 +242,9 @@ def upsert_env_keys(path: Path, updates: Dict[str, str]) -> EnvWriteResult:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = "\n".join(existing_lines).rstrip() + "\n"
-    path.write_text(payload, encoding="utf-8")
+    from app.storage.sessions import atomic_write_text
+
+    atomic_write_text(path, payload)
     return {"updated_keys": updated_keys, "created": not bool(existing_map)}
 
 
@@ -1042,11 +1058,13 @@ def _set_config_backend_model(config: dict, backend: str, model: str) -> dict:
 
 def _write_agent_model_configs(agent_home: Path, extraction_cfg: dict, embedding_cfg: dict) -> tuple[Path, Path]:
     config_dir = agent_home / "config"
-    config_dir.mkdir(parents=True, exist_ok=True)
+    from app.storage.sessions import atomic_write_text
+
+    private_mkdir(config_dir)
     extraction_path = config_dir / "extraction_models.yaml"
     embedding_path = config_dir / "embedding_models.yaml"
-    extraction_path.write_text(yaml.safe_dump(extraction_cfg, sort_keys=False), encoding="utf-8")
-    embedding_path.write_text(yaml.safe_dump(embedding_cfg, sort_keys=False), encoding="utf-8")
+    atomic_write_text(extraction_path, yaml.safe_dump(extraction_cfg, sort_keys=False))
+    atomic_write_text(embedding_path, yaml.safe_dump(embedding_cfg, sort_keys=False))
     return extraction_path, embedding_path
 
 
@@ -2463,7 +2481,73 @@ def run_codex_verify(*, config_path: Optional[Path] = None) -> int:
     return 0
 
 
+def _doctor_permission_issues(agent: str) -> list[str]:
+    """Inspect shared and selected agent data without repairing it."""
+    home = resolve_agent_titan_home(agent)
+    roots = [TITAN_HOME, home]
+    if os.getenv("TITAN_SHARED_HOME"):
+        roots.append(Path(os.environ["TITAN_SHARED_HOME"]).expanduser())
+    if home.parent.name == "agents":
+        roots.append(home.parent.parent)
+    effective_env = _read_agent_effective_env(home, {})
+    for name in ("TITAN_BASE_DIR", "TITAN_SPOOL_DIR", "TITAN_MEMORY_DB_PATH", "TITAN_CLAUDE_DATA", "CLAUDE_PLUGIN_DATA", "TITAN_PLUGIN_RUNTIME_HOME", "TITAN_RUNTIME_HOME", "TITAN_RUNTIME_DIR", "TITAN_RUNTIME_MANIFEST", "TITAN_EXTRACTION_CONFIG_PATH", "TITAN_EMBEDDING_CONFIG_PATH"):
+        value = os.environ.get(name) or effective_env.get(name)
+        if value:
+            path = Path(value).expanduser()
+            if name == "TITAN_MEMORY_DB_PATH" and not path.is_absolute():
+                path = home / path
+            roots.append(path)
+            if name == "TITAN_MEMORY_DB_PATH":
+                roots.extend(Path(str(path) + suffix) for suffix in ("-journal", "-wal", "-shm"))
+    settings_path = Path(effective_env.get("TITAN_SETTINGS_PATH") or home / "config" / "settings.yaml").expanduser()
+    if settings_path.exists():
+        try:
+            settings = _load_yaml(settings_path)
+            configured_db = settings.get("memory_store_sqlite_path") if isinstance(settings, dict) else None
+            if isinstance(configured_db, str) and configured_db.strip():
+                path = Path(configured_db).expanduser()
+                if not path.is_absolute():
+                    path = home / path
+                roots.extend([path, *(Path(str(path) + suffix) for suffix in ("-journal", "-wal", "-shm"))])
+        except (OSError, yaml.YAMLError):
+            pass  # Other doctor checks report invalid configuration.
+    issues: list[str] = []
+    inspected: list[Path] = []
+    for root in sorted({Path(os.path.abspath(root)) for root in roots}, key=lambda p: len(p.parts)):
+        if any(root == parent or root.is_relative_to(parent) for parent in inspected):
+            continue
+        issues.extend(private_tree(root))
+        inspected.append(root)
+    return issues
+
+
+def _report_permission_issues(agent: str) -> bool:
+    issues = _doctor_permission_issues(agent)
+    unsupported = [issue for issue in issues if issue.endswith("POSIX permission checks are unavailable on this platform")]
+    for issue in unsupported:
+        voice.warn(issue + "; Windows ACLs have not been verified")
+    violations = [issue for issue in issues if issue not in unsupported and not issue.endswith("symbolic link (not followed)")]
+    links = [issue for issue in issues if issue.endswith("symbolic link (not followed)")]
+    for issue in links:
+        path = Path(issue.removesuffix(": symbolic link (not followed)"))
+        expected_runtime_link = (
+            path.parent.name in {"bin", "Scripts"}
+            and re.fullmatch(r"python(?:[0-9.]+)?(?:\.exe)?", path.name) is not None
+            and any(part in {"runtime", "plugin-runtimes", ".venv"} for part in path.parts)
+        )
+        if not expected_runtime_link:
+            voice.warn(issue)
+    if not violations:
+        return False
+    voice.check(False, "Titan data permissions need attention")
+    for issue in violations:
+        voice.info(issue)
+    return True
+
+
 def run_codex_doctor(*, config_path: Optional[Path] = None) -> int:
+    if _report_permission_issues(CODEX_AGENT_NAME):
+        return 1
     return run_codex_verify(config_path=config_path)
 
 
@@ -2510,7 +2594,8 @@ def _setup_public_agent_model_config(
                 model = cfg[backend]["model"]
                 path.parent.mkdir(parents=True, exist_ok=True)
                 try:
-                    with path.open("x", encoding="utf-8") as stream:
+                    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as stream:
                         yaml.safe_dump(_set_config_backend_model(cfg, backend, model), stream, sort_keys=False)
                 except FileExistsError:
                     pass
@@ -2658,7 +2743,7 @@ def run_setup_codex(
         return 0
 
     agent_home = bootstrap_agent_home(CODEX_AGENT_NAME)
-    trace_dir.mkdir(parents=True, exist_ok=True)
+    secure_directory(trace_dir)
     try:
         _setup_codex_model_config(agent_home, non_interactive=non_interactive)
     except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -2966,6 +3051,8 @@ def run_claude_verify() -> int:
 
 
 def run_claude_doctor() -> int:
+    if _report_permission_issues(CLAUDE_AGENT_NAME):
+        return 1
     return run_claude_verify()
 
 
@@ -2991,7 +3078,7 @@ def run_setup_claude(
         return 0
 
     agent_home = bootstrap_agent_home(CLAUDE_AGENT_NAME)
-    trace_dir.mkdir(parents=True, exist_ok=True)
+    secure_directory(trace_dir)
     try:
         _setup_claude_model_config(agent_home, non_interactive=non_interactive)
     except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -3190,6 +3277,8 @@ def run_doctor(*, agent: str = DEFAULT_AGENT_NAME) -> int:
     import tools.cli.titan_voice as voice
 
     normalized_agent = _normalize_agent_name(agent)
+    if _report_permission_issues(normalized_agent):
+        return 1
     agent_home = bootstrap_agent_home(normalized_agent)
     trace_dir = resolve_effective_spool_dir(normalized_agent)
     effective_env = _read_agent_effective_env(agent_home, {})
@@ -3365,8 +3454,9 @@ def run_share(args: argparse.Namespace) -> int:
     payload = json.dumps(bundle, indent=2, sort_keys=True)
     if args.output:
         output_path = Path(args.output).expanduser()
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(payload + "\n", encoding="utf-8")
+        from app.storage.sessions import atomic_write_text
+
+        atomic_write_text(output_path, payload + "\n")
         print(f"[titan] Pattern bundle written: {output_path}")
         print(f"[titan] Patterns: {len(bundle.get('patterns', []))}; evidence: {len(bundle.get('evidence', []))}")
     else:

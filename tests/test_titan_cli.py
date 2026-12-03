@@ -1122,8 +1122,8 @@ class TitanCliTests(unittest.TestCase):
 
     def test_run_doctor_returns_success_when_waiting_for_first_event(self):
         stdout = io.StringIO()
-        with tempfile.TemporaryDirectory() as tmp_dir, patch("sys.stdout", stdout), patch(
-            "tools.cli.titan.TITAN_HOME", Path(tmp_dir)
+        with tempfile.TemporaryDirectory() as tmp_dir, patch.dict(os.environ, {"HOME": tmp_dir}, clear=True), patch("sys.stdout", stdout), patch(
+            "tools.cli.titan.TITAN_HOME", Path(tmp_dir) / ".titan"
         ), patch("tools.cli.titan.Path.home", return_value=Path(tmp_dir)), patch(
             "tools.cli.titan.get_required_provider_envs",
             return_value={"required_envs": [], "warnings": [], "extraction_backend": "unknown"},

@@ -11,6 +11,7 @@ from typing import Any, ContextManager, Dict, List, Optional, Protocol
 from .models import Scene, validate_scene_evidence_payload
 from .sessions import BASE_DIR, MEMORIES_DIR, read_json, write_json
 from . import sessions as _sessions
+from app.storage.permissions import private_mkdir
 from .sqlite import sqlite_connection
 from app.runtime.read_cache import bump_store_version
 from .sqlite_schema import ensure_memory_store_metadata, ensure_scene_readable_views
@@ -540,7 +541,7 @@ class SqliteSceneRepository:
         # ``initialize=False`` is the federation read path; construction must
         # not create directories for a namespace that is not present.
         if initialize:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            private_mkdir(self.db_path.parent)
         self._read_only = not initialize
         self._lock = threading.RLock()
         if initialize:

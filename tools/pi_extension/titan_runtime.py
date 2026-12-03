@@ -5,6 +5,7 @@ import hashlib
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import sysconfig
@@ -205,18 +206,95 @@ def _note_launch(runtime, archive):
     try:
         known = owners.read_text(encoding="utf-8").splitlines() if owners.is_file() else []
         if str(archive) not in known:
-            with owners.open("a", encoding="utf-8") as handle:
+            fd = os.open(owners, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            if os.name == "posix":
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+                    os.close(fd)
+                    raise OSError(f"Refusing unsafe file: {owners}")
+                os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as handle:
                 handle.write(str(archive) + "\n")
         os.utime(owners)
     except OSError:
         pass
 
 
+def _secure_cache(cache, *, force=False):
+    """Secure runtime files without following venv interpreter symlinks."""
+    missing = []
+    current = cache
+    while not current.exists():
+        if current.is_symlink():
+            raise OSError(f"Refusing symbolic link: {current}")
+        missing.append(current)
+        current = current.parent
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        return
+    cache_fd = os.open(cache, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(cache_fd)
+        if info.st_uid != os.geteuid():
+            raise OSError(f"Runtime directory has another owner: {cache}")
+        os.fchmod(cache_fd, 0o700)
+        marker_value = f"v1:{info.st_dev}:{info.st_ino}\n".encode("ascii")
+        if not force:
+            try:
+                marker_fd = os.open(".permissions-v1", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cache_fd)
+                try:
+                    marker = os.fstat(marker_fd)
+                    if (stat.S_ISREG(marker.st_mode) and marker.st_nlink == 1
+                            and marker.st_uid == os.geteuid()
+                            and stat.S_IMODE(marker.st_mode) == 0o600
+                            and os.read(marker_fd, 128) == marker_value):
+                        return
+                finally:
+                    os.close(marker_fd)
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(cache_fd)
+    for _root, _dirs, files, dir_fd in os.fwalk(cache, follow_symlinks=False):
+        if os.fstat(dir_fd).st_uid != os.geteuid():
+            raise OSError(f"Runtime directory has another owner: {_root}")
+        os.fchmod(dir_fd, 0o700)
+        for name in files:
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+            except OSError as exc:
+                # Virtual environments intentionally contain interpreter links.
+                if os.path.islink(os.path.join(_root, name)):
+                    continue
+                raise exc
+            try:
+                info = os.fstat(fd)
+                if info.st_uid != os.geteuid():
+                    raise OSError(f"Runtime file has another owner: {os.path.join(_root, name)}")
+                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    os.fchmod(fd, 0o600 | (info.st_mode & 0o100))
+            finally:
+                os.close(fd)
+    fd, temporary = tempfile.mkstemp(prefix=".permissions-", dir=cache)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as marker:
+            fd = -1
+            marker.write(marker_value)
+        os.replace(temporary, cache / ".permissions-v1")
+    finally:
+        if fd != -1:
+            os.close(fd)
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def managed_python():
     archive = Path(__file__).resolve().with_name("titan_engine.zip")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     cache = Path(os.environ.get("TITAN_PLUGIN_RUNTIME_HOME") or Path.home() / ".titan" / "plugin-runtimes").expanduser().resolve()
-    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _secure_cache(cache)
     key = f"{sys.implementation.cache_tag}-{sysconfig.get_platform()}-{digest}"
     marker = cache / (key + ".ready")
 
@@ -231,10 +309,16 @@ def managed_python():
 
     reclaim(cache, keep=_published(cache, key))
     runtime = installed()
+    installed_now = False
     if runtime is None:
         with installation_lock(cache / (key + ".lock")):
-            runtime = installed() or _install(cache, key, archive, marker)
+            runtime = installed()
+            if runtime is None:
+                installed_now = True
+                runtime = _install(cache, key, archive, marker)
     _note_launch(runtime, archive)
+    if installed_now:
+        _secure_cache(cache, force=True)
     return _interpreter(runtime)
 
 
@@ -284,4 +368,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    if os.name == "posix":
+        os.umask(0o077)
     raise SystemExit(main(sys.argv[1:]))

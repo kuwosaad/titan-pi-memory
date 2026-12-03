@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from app.runtime.context import get_runtime_context
+from app.storage.permissions import open_private_append, private_mkdir, repair_private_tree
 
 try:
     import fcntl
@@ -32,6 +33,7 @@ TRACES_DIR = _RUNTIME_CONTEXT.trace_dir
 LEGACY_TRACES_DIR = OUT_DIR / "traces"
 GRAPHS_DIR = OUT_DIR / "graphs"
 _FILE_LOCK = threading.RLock()
+_SECURED_TREES: set[tuple[str, int, int]] = set()
 _CONTEXT_BASE_DIR = BASE_DIR
 _CONTEXT_TRACE_DIR = TRACES_DIR
 
@@ -61,7 +63,7 @@ def interprocess_lock(path: Path):
     """Serialize read-modify-write transactions shared by agent processes."""
 
     lock_path = Path(path)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    private_mkdir(lock_path.parent)
 
     if fcntl is None:
         if msvcrt is None:  # pragma: no cover - every supported Windows Python has msvcrt
@@ -72,7 +74,7 @@ def interprocess_lock(path: Path):
         # then use the non-blocking mode in a short retry loop. ``LK_LOCK``
         # retries only ten times internally, which is too short for a busy MCP
         # ingest; the explicit loop preserves the blocking contract of flock.
-        with lock_path.open("a+b") as handle:
+        with open_private_append(lock_path) as handle:
             handle.seek(0, os.SEEK_END)
             if handle.tell() == 0:
                 handle.write(b"\0")
@@ -98,11 +100,7 @@ def interprocess_lock(path: Path):
                     msvcrt.locking(handle.fileno(), unlock_mode, 1)
         return
 
-    with lock_path.open("a+") as handle:
-        try:
-            lock_path.chmod(0o600)
-        except OSError:
-            pass
+    with open_private_append(lock_path) as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         try:
             yield
@@ -150,7 +148,7 @@ def read_json(path: Path, default: Any = None) -> Any:
 def atomic_write_text(path: Path, serialized: str) -> None:
     """Replace a file atomically without sharing a temp name across processes."""
 
-    path.parent.mkdir(parents=True, exist_ok=True)
+    private_mkdir(path.parent)
     tmp_path: Optional[Path] = None
 
     try:
@@ -199,16 +197,24 @@ def ensure_dirs() -> None:
     except ImportError:
         # Avoid an import cycle during the initial module load.
         pass
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-    MEMORIES_DIR.mkdir(parents=True, exist_ok=True)
-    TRACES_DIR.mkdir(parents=True, exist_ok=True)
+    for directory in (OUT_DIR, TRACES_DIR):
+        private_mkdir(directory)
+        with _FILE_LOCK:
+            info = directory.lstat()
+            identity = (str(directory), info.st_dev, info.st_ino)
+            if identity not in _SECURED_TREES:
+                issues = repair_private_tree(directory)
+                if issues:
+                    raise OSError("Cannot secure Titan data: " + "; ".join(issues))
+                _SECURED_TREES.add(identity)
+    for directory in (SESSIONS_DIR, MEMORIES_DIR):
+        private_mkdir(directory)
     # Keep the historical repository layout available for older adapters and
     # readable views even when an explicit spool directory is configured.
     if LEGACY_TRACES_DIR != TRACES_DIR:
-        LEGACY_TRACES_DIR.mkdir(parents=True, exist_ok=True)
+        private_mkdir(LEGACY_TRACES_DIR)
         _migrate_legacy_trace_files()
-    GRAPHS_DIR.mkdir(parents=True, exist_ok=True)
+    private_mkdir(GRAPHS_DIR)
     if ready is not None:
         ready[0] = True
 

@@ -10,6 +10,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+// This is a dedicated CLI process; its runtime and Python children must create private files.
+if (process.platform !== 'win32') process.umask(0o077);
+
 const packageRoot = path.resolve(__dirname, '..');
 const bundledRuntime = path.join(packageRoot, 'runtime');
 const packageVersion = require(path.join(packageRoot, 'package.json')).version;
@@ -23,6 +26,7 @@ const marketplaceDir = path.join(path.dirname(runtimeHome), 'codex-marketplace')
 const marketplaceSource = path.join(bundledRuntime, 'integrations', 'codex_titan_plugin');
 const marketplaceManifestSource = path.join(marketplaceSource, '.agents', 'plugins', 'marketplace.json');
 const manifestPath = process.env.TITAN_RUNTIME_MANIFEST || path.join(runtimeHome, 'current.json');
+let runtimeChanged = false;
 
 function fail(message, error) {
   console.error(`[titan-memory-cli] ${message}`);
@@ -75,6 +79,7 @@ function ensureBundledRuntime() {
     && fs.existsSync(requirementsPath)
     && directoryDigest(versionDir, new Set(['.venv'])) === directoryDigest(bundledRuntime);
   if (!runtimeCurrent) {
+    runtimeChanged = true;
     const temporary = path.join(versionsDir, `.${packageVersion}.tmp-${process.pid}`);
     fs.rmSync(temporary, { recursive: true, force: true });
     copyRecursive(bundledRuntime, temporary);
@@ -94,12 +99,14 @@ function ensureVenv() {
   const systemPython = findPython();
   const py = pythonPath();
   if (!fs.existsSync(py)) {
+    runtimeChanged = true;
     fs.mkdirSync(versionDir, { recursive: true });
     console.error(`[titan-memory-cli] setting up Python runtime in ${venvDir}`);
     runChecked(systemPython, ['-m', 'venv', venvDir]);
   }
   const stamp = path.join(venvDir, `.titan-memory-cli-${packageVersion}`);
   if (!fs.existsSync(stamp)) {
+    runtimeChanged = true;
     console.error('[titan-memory-cli] installing Python dependencies');
     runChecked(py, ['-I', '-m', 'pip', '--disable-pip-version-check', 'install', '--quiet', '--no-input',
       '--require-hashes', '--only-binary=:all:', '--no-deps', '-r', requirementsPath]);
@@ -126,6 +133,7 @@ function directoryDigest(root, ignored = new Set()) {
         || entry === '.pytest_cache'
         || entry === '.mypy_cache'
         || entry === '.DS_Store'
+        || entry === '.permissions-v1'
         || entry.endsWith('.pyc')
         || entry.endsWith('.pyo')) continue;
       const source = path.join(current, entry);
@@ -154,6 +162,7 @@ function ensureMarketplace() {
   if (targetDigest === sourceDigest && fs.existsSync(path.join(marketplaceDir, '.codex-plugin', 'plugin.json'))) {
     return marketplaceDir;
   }
+  runtimeChanged = true;
   fs.mkdirSync(path.dirname(marketplaceDir), { recursive: true, mode: 0o700 });
   const temporary = `${marketplaceDir}.tmp-${process.pid}`;
   fs.rmSync(temporary, { recursive: true, force: true });
@@ -163,10 +172,25 @@ function ensureMarketplace() {
   return marketplaceDir;
 }
 
+function secureManagedRuntime(python, runtimeRoot) {
+  if (process.platform === 'win32') return;
+  const code = [
+    'import sys',
+    'from pathlib import Path',
+    'sys.path.insert(0, sys.argv[1])',
+    'from app.storage.permissions import secure_cached_tree',
+    'issues = [issue for root in sys.argv[3:] for issue in secure_cached_tree(Path(root), force=sys.argv[2] == "1")]',
+    'print("\\n".join(issues), file=sys.stderr) if issues else None',
+    'sys.exit(1 if issues else 0)',
+  ].join('; ');
+  runChecked(python, ['-c', code, runtimeRoot, runtimeChanged ? '1' : '0', runtimeHome, marketplaceDir]);
+}
+
 function activateManagedRuntime() {
   const stableRoot = ensureBundledRuntime();
   const py = ensureVenv();
   const marketplace = ensureMarketplace();
+  secureManagedRuntime(py, stableRoot);
   const manifest = {
     schema_version: 1,
     package: 'titan-memory-cli',

@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 from typing import Sequence, TextIO
 
-from titan_grok_env import DEFAULT_AGENT, agent_home as grok_agent_home
+from titan_grok_env import DEFAULT_AGENT, agent_home as grok_agent_home, private_append, private_directory
 HOOK_COMMAND = 'python3 "${GROK_PLUGIN_ROOT}/scripts/titan_grok_hook.py"'
 FIRST_PROMPTS = [
     "Use Titan Memory to find prior decisions about this repo.",
@@ -26,13 +26,15 @@ FIRST_PROMPTS = [
 def ensure_agent_home(agent: str = DEFAULT_AGENT) -> Path:
     safe_agent = (agent or DEFAULT_AGENT).strip() or DEFAULT_AGENT
     agent_home = grok_agent_home(safe_agent)
-    for sub in ("config", "traces", "out/memories"):
-        (agent_home / sub).mkdir(parents=True, exist_ok=True)
+    private_directory(agent_home)
+    for sub in ("config", "traces", "out", "out/memories"):
+        private_directory(agent_home / sub)
     env_path = agent_home / ".env"
     try:
         descriptor = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        pass
+        with private_append(env_path):
+            pass
     else:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             handle.write("# Titan provider settings for Grok. Use /titan-setup to configure.\n")

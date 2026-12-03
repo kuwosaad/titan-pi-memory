@@ -171,9 +171,9 @@ function namespaceEnvironment() {
 }
 
 // src/capture.ts
-import { chmodSync, closeSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from "fs";
+import { constants, closeSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from "fs";
 import { createHash, randomUUID } from "crypto";
-import { join as join2 } from "path";
+import { dirname as dirname2, join as join2 } from "path";
 var SOURCE = "opencode";
 var MAX_OUTPUT_CHARS = 1200;
 var MAX_ERROR_CHARS = 600;
@@ -368,12 +368,36 @@ function idleEvent(sessionId, records) {
     anchor_message_id: anchor
   });
 }
+function privateDirectory(directory) {
+  mkdirSync(dirname2(directory), { recursive: true, mode: 448 });
+  try {
+    mkdirSync(directory, { mode: 448 });
+  } catch (error) {
+    if (error.code !== "EEXIST")
+      throw error;
+  }
+  if (lstatSync(directory).isSymbolicLink())
+    throw new Error(`Refusing symbolic link: ${directory}`);
+  if (process.platform === "win32")
+    return;
+  const fd = openSync(directory, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+  try {
+    const info = fstatSync(fd);
+    if (!info.isDirectory() || info.uid !== process.geteuid?.())
+      throw new Error(`Unsafe directory: ${directory}`);
+    if (process.platform !== "win32")
+      fchmodSync(fd, 448);
+  } finally {
+    closeSync(fd);
+  }
+}
 function writeBatch(sessionId, events) {
   if (events.length === 0)
     return;
-  const directory = namespaceEnvironment().TITAN_SPOOL_DIR;
-  mkdirSync(directory, { recursive: true, mode: 448 });
-  chmodSync(directory, 448);
+  const namespace = namespaceEnvironment();
+  const directory = namespace.TITAN_SPOOL_DIR;
+  privateDirectory(namespace.TITAN_HOME);
+  privateDirectory(directory);
   const sessionHash = createHash("sha256").update(sessionId).digest("hex").slice(0, 16);
   batchSequence = (batchSequence + 1) % 1e6;
   const createdAt = String(Date.now()).padStart(13, "0");
@@ -394,7 +418,8 @@ function writeBatch(sessionId, events) {
   try {
     fd = openSync(temporary, "wx", 384);
     writeSync(fd, contents, undefined, "utf8");
-    chmodSync(temporary, 384);
+    if (process.platform !== "win32")
+      fchmodSync(fd, 384);
     closeSync(fd);
     fd = undefined;
     renameSync(temporary, target);

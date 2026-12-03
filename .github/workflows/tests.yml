@@ -121,7 +121,9 @@ jobs:
         working-directory: integrations/opencode_titan_plugin
 
       - name: Test Pi capture
-        run: bun test tools/pi_extension/secret_capture.test.ts
+        run: |
+          bun test tools/pi_extension/secret_capture.test.ts
+          bun test tests/pi_permissions.test.ts
 
       - name: Build Pi extension
         run: >-

@@ -14,6 +14,7 @@ from .models import Memory
 from .repository import CandidateFilters, MemoryStore
 from .sessions import BASE_DIR, MEMORIES_DIR, interprocess_lock, read_json, write_json
 from . import sessions as _sessions
+from app.storage.permissions import private_mkdir
 from .sqlite import sqlite_connection
 from app.runtime.read_cache import bump_store_version
 from .sqlite_schema import ensure_memory_readable_views, ensure_memory_store_metadata, ensure_pattern_tables
@@ -481,7 +482,7 @@ class SqliteMemoryRepository:
         # read-only inspection.  Do not materialize a missing namespace just
         # by constructing its adapter.
         if initialize:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            private_mkdir(self.db_path.parent)
         self._read_only = not initialize
         self._lock = threading.RLock()
         self._scene_texts = SceneTextLookup()

@@ -171,22 +171,39 @@ def resolve_trace_dir(env: dict[str, str] | None = None) -> Path:
 
 
 def append_trace_events(trace_dir: Path, session_id: str, records: list[dict[str, Any]]) -> Path:
-    trace_dir.mkdir(parents=True, exist_ok=True)
-    # Hook payloads can contain private conversation text. Keep the spool
-    # private even when the parent ~/.titan directory was created by another
-    # tool with permissive defaults.
-    try:
-        trace_dir.chmod(0o700)
-    except OSError:
-        pass
+    missing = []
+    parent = trace_dir
+    while not parent.exists():
+        if parent.is_symlink():
+            raise OSError(f"Refusing symbolic link: {parent}")
+        missing.append(parent)
+        parent = parent.parent
+    if parent.is_symlink():
+        raise OSError(f"Refusing symbolic link: {parent}")
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+    if os.name == "posix":
+        dir_fd = os.open(trace_dir, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_DIRECTORY", 0))
+        try:
+            if os.fstat(dir_fd).st_uid != os.geteuid():
+                raise OSError(f"Trace directory has another owner: {trace_dir}")
+            os.fchmod(dir_fd, 0o700)
+        finally:
+            os.close(dir_fd)
     path = trace_dir / f"{_safe_session_id(session_id)}.jsonl"
-    with path.open("a", encoding="utf-8") as handle:
-        for record in records:
-            handle.write(json.dumps(sanitize(record)[0], sort_keys=True, separators=(",", ":")) + "\n")
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        path.chmod(0o600)
-    except OSError:
-        pass
+        if os.name == "posix":
+            if os.fstat(fd).st_nlink != 1 or os.fstat(fd).st_uid != os.geteuid():
+                raise OSError(f"Refusing hard-linked trace: {path}")
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as handle:
+            fd = -1
+            for record in records:
+                handle.write(json.dumps(sanitize(record)[0], sort_keys=True, separators=(",", ":")) + "\n")
+    finally:
+        if fd != -1:
+            os.close(fd)
     return path
 
 
