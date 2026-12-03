@@ -215,9 +215,14 @@ def test_verify_wal_reads_committed_data_and_never_creates_missing_shm(tmp_path)
         wal, shm = Path(str(path) + "-wal"), Path(str(path) + "-shm")
         assert wal.exists() and shm.exists()
         assert verify_store(path)["failures"] == [{"id": memory()["id"], "reason": "ungrounded_quote"}]
-        shm.unlink()
-        assert "shared-memory file" in verify_store(path)["error"]
-        assert not shm.exists()
+
+    # Keep the first connection's valid WAL/SHM pair intact. Windows locks
+    # the SHM file while SQLite uses it, so construct the missing pair separately.
+    orphan = tmp_path / "missing-shm.db"
+    orphan.touch()
+    Path(str(orphan) + "-wal").touch()
+    assert "shared-memory file" in verify_store(orphan)["error"]
+    assert not Path(str(orphan) + "-shm").exists()
 
 
 def test_forged_extraction_projection_does_not_count_as_source_quote(tmp_path):
@@ -397,7 +402,7 @@ def test_cli_no_flags_uses_default_agent_or_explicit_active_base(tmp_path):
     for path in (shared, opencode, custom):
         SqliteMemoryRepository(path)
     env = {key: value for key, value in os.environ.items() if not key.startswith("TITAN_")}
-    env["HOME"] = str(home)
+    env["HOME"] = env["USERPROFILE"] = str(home)
 
     def run():
         result = subprocess.run([sys.executable, "-m", "tools.cli.titan", "verify", "--json"],
