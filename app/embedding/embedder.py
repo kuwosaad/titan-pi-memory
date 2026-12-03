@@ -327,11 +327,11 @@ def _resolve_api_key(config: dict, backend: str) -> str:
 def embed(texts: List[str]) -> List[np.ndarray]:
     # Retrieval queries and older stored memories can also reach cloud
     # embeddings, so protect the common provider boundary as well as saves.
-    from app.security.detector import sanitize, strict_mode
-    cleaned, findings = sanitize(texts)
-    if findings and strict_mode():
-        raise ValueError("Embedding input blocked by strict credential detection")
-    texts = cleaned
+    # Embed the redacted text even in strict mode: raising here would break a
+    # whole search or batch over one finding, and strict blocking happens at
+    # ingest where whole payloads are dropped.
+    from app.security.detector import sanitize
+    texts = sanitize(texts)[0]
     config = load_embedding_config()
     current = config.get("current", "ollama")
 

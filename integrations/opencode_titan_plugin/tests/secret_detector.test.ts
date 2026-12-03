@@ -41,7 +41,7 @@ test("ordinary paths, UUIDs, prose, and commit hashes remain intact", () => {
 
 test("the benign corpus has no redactions", () => {
   const benign: string[] = JSON.parse(readFileSync(resolve(import.meta.dir, "../../../tests/fixtures/secret-detector-benign.json"), "utf8"))
-  expect(benign).toHaveLength(40)
+  expect(benign.length).toBeGreaterThanOrEqual(55)
   for (const value of benign) expect(cleanText(value).text).toBe(value)
 })
 
@@ -85,4 +85,15 @@ test("the generated detector catches the original synthetic audit samples", () =
 test("ordinary token usage metrics do not trigger strict blocking", () => {
   expect(cleanValue({ usage: { input_tokens: 100, output_tokens: 20, token_count: 120 } }).count).toBe(0)
   expect(cleanValue({ access_token: "short-value" }).count).toBe(1)
+})
+
+
+test("benign structured keys are kept and extra credential shapes are caught", () => {
+  expect(cleanValue({ author: "docs team", oauth_state: "pending", tokens_used: 512, max_tokens: 4096 }).count).toBe(0)
+  for (const key of ["auth", "auth_token", "authorization", "x-auth-header"]) expect(cleanValue({ [key]: "value" }).count).toBe(1)
+  for (const text of ["redis://:pw12345@cache:6379/0", "postgresql://:hunter2@db/app",
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----",
+    "pasted -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA", "café_password=x9y8z7", "DB_PASSWORD=hunter",
+    "password: hunter2", "Authorization: Basic dXNlcjpwYXNz"]) expect(cleanText(text).count).toBeGreaterThan(0)
+  expect(cleanText("café_password=x9y8z7").text).toBe("café_password=[REDACTED]")
 })

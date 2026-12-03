@@ -12,10 +12,20 @@ import re
 from collections import Counter
 from typing import Any
 
+# Python's \b treats accented letters as word characters but JavaScript's does
+# not; spell out an ASCII boundary so the generated detectors agree.
+_B = r"(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))"
+
+
+def _compile(pattern: str, flags: int = 0) -> re.Pattern[str]:
+    return re.compile(pattern.replace(r"\b", _B), flags)
+
+
 # Order specific formats before broad contextual and entropy rules.
-_RULES = tuple((name, re.compile(pattern, flags)) for name, pattern, flags in (
-    ("private_key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----", 0),
-    ("url_credentials", r"\b[a-z][a-z0-9+.-]*://[^\s/@:]+:[^\s/@]+@[^\s]+", re.I),
+_RULES = tuple((name, _compile(pattern, flags)) for name, pattern, flags in (
+    # A truncated block (no END line) is redacted through the end of the text.
+    ("private_key", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|[\s\S]*)", 0),
+    ("url_credentials", r"\b[a-z][a-z0-9+.-]*://[^\s/@:]*:[^\s/@]+@[^\s]+", re.I),
     ("slack_webhook", r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+", 0),
     ("google", r"\bAIza[A-Za-z0-9_-]{20,}\b", 0),
     ("github", r"\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,})\b", 0),
@@ -30,16 +40,24 @@ _RULES = tuple((name, re.compile(pattern, flags)) for name, pattern, flags in (
     ("notion", r"\b(?:ntn_|secret_)[A-Za-z0-9]{12,}\b", 0),
     ("api_key", r"\bsk[-_][A-Za-z0-9_-]{8,}\b", 0),
     ("jwt", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b", 0),
-    ("authorization", r"\b(?:Bearer|Basic)\s+(?!(?:authentication|authorization)\b)[A-Za-z0-9._~+/=-]{8,}", re.I),
+    # Case-sensitive scheme and a token-like value: a digit, base64 symbol or inner capital.
+    ("authorization", r"\b(?:Bearer|bearer|BEARER|Basic|BASIC)\s+(?=[A-Za-z0-9._~+/=-]*(?:[0-9+/=]|[a-z][A-Z]))[A-Za-z0-9._~+/=-]{8,}", 0),
     ("credential", r'''(\b(?:[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|client[_-]?key|private[_-]?key|token|secret|password|passphrase|credential|pwd)[A-Za-z0-9_-]*)["']?\s*(?:[:=]|\bis\b)\s*)(?!["']?\[redacted\])("[^"\n]*"|'[^'\n]*'|[^\s"'`,;}{\[\]]+)''', re.I),
 ))
 _TOKEN = re.compile(r"(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]{20,}(?![A-Za-z0-9_+/=-])")
 _CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-_HASH_CONTEXT = re.compile(r"\b(?:commit|sha(?:1|256|512)?|hash|checksum|digest)\b", re.I)
+_HASH_CONTEXT = _compile(r"\b(?:commit|sha(?:1|256|384|512)?|hash|checksum|digest|integrity)\b", re.I)
+_SECRET_CONTEXT = re.compile(r"(?:token|secret|password|api[_-]?key|credential)", re.I)
 _PROSE_VALUE = re.compile(r"^(?:important|required|necessary|needed|missing|unknown|known|correct|wrong|valid|invalid|secure|strong|weak|safe|unsafe|enabled|disabled|stored|set|empty|optional|public|private|protected|available|unavailable|configured|provided|supplied|managed|defined|saved|used|generated|expired|rotated|compromised|encrypted|hidden|exposed|not)$", re.I)
 _STRUCTURAL = re.compile(r"(?:^id$|_id$|_ids$|_hash$|_checksum$|(?:^|_)path$|^cwd$)", re.I)
-_METRIC = re.compile(r"^(?:(?:(?:input|output|prompt|completion|total|max|min)[_-]?)?tokens|tokens?[_-]?(?:count|usage|limit))$", re.I)
-_SENSITIVE = re.compile(r"(?:token|secret|password|api[_-]?key|auth|cookie|credential|private[_-]?key|access[_-]?key|client[_-]?key)", re.I)
+_METRIC = re.compile(r"^(?:(?:(?:input|output|prompt|completion|total|max|min|cached|reasoning)[_-]?)?tokens(?:[_-]?(?:used|count|usage|limit|remaining|total))?|tokens?[_-]?(?:count|usage|limit|used|remaining))$", re.I)
+_SENSITIVE = re.compile(r"(?:token|secret|password|api[_-]?key|(?:^|[_-])auth(?:[_-]|$)|authorization|cookie|credential|private[_-]?key|access[_-]?key|client[_-]?key)", re.I)
+# Unquoted values that read as code: comparisons, numbers, identifiers, member access, calls.
+_CODE_VALUE = re.compile(r"^(?:=.*|[-+]?[0-9]+(?:\.[0-9]+)?|[A-Za-z_$][A-Za-z_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*(?:\(.*)?)$")
+_ENV_NAME = re.compile(r"^[A-Z0-9_]*[A-Z][A-Z0-9_]*$")
+_UUID_HEX = re.compile(r"^[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}$", re.I)
+_AWS_SECRET = re.compile(r"^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])[A-Za-z0-9/+]{40}$")
+_WORD_PREFIX = re.compile(r"[^\s\"'`()<>\[\]{}]*$")
 
 
 def _entropy(value: str) -> float:
@@ -61,12 +79,39 @@ def _luhn(number: str) -> bool:
     return total % 10 == 0
 
 
+def _benign_credential(label: str, value: str) -> bool:
+    name = re.match(r"[A-Za-z0-9_-]*", label).group()
+    if _METRIC.fullmatch(name):
+        return True
+    if re.search(r"(?<![A-Za-z0-9_])is\s*$", label, re.I):
+        return bool(_PROSE_VALUE.fullmatch(value.strip("\"'.,!?")) or _CODE_VALUE.fullmatch(value))
+    if value[:1] in ("\"", "'") or _ENV_NAME.fullmatch(name):
+        return False
+    return bool(_CODE_VALUE.fullmatch(value))
+
+
+def _benign_token(value: str, text: str, start: int) -> bool:
+    prefix = text[max(0, start - 40):start]
+    word = _WORD_PREFIX.search(text[max(0, start - 200):start]).group()
+    if (value.startswith("/") or re.search(r"(?:^|=)(?:/|\./|\.\./)", value)
+            or value.lower() in "abcdefghijklmnopqrstuvwxyz" or _HASH_CONTEXT.search(prefix)):
+        return True
+    # URLs, domains, paths, data URIs and SRI hashes; bare AWS-style secrets still count.
+    if (word.endswith((".", "/")) or "://" in word or ";base64," in word
+            or re.match(r"sha(?:256|384|512)-", value, re.I)
+            or ("/" in value and not _AWS_SECRET.fullmatch(value))):
+        return True
+    if re.fullmatch(r"[0-9a-fA-F]{40}", value):  # git object id
+        return True
+    return bool(_UUID_HEX.fullmatch(value)) and not _SECRET_CONTEXT.search(prefix)
+
+
 def redact_text(text: str, *, check_entropy: bool = True) -> tuple[str, Counter[str]]:
     """Return redacted text and counts by type, never the matched values."""
     counts: Counter[str] = Counter()
     for kind, pattern in _RULES:
         def replace(match: re.Match[str]) -> str:
-            if kind == "credential" and re.search(r"\bis\s*$", match.group(1), re.I) and _PROSE_VALUE.fullmatch(match.group(2).strip("\"'.,!?")):
+            if kind == "credential" and _benign_credential(match.group(1), match.group(2)):
                 return match.group(0)
             counts[kind] += 1
             return (match.group(1) if kind == "credential" else "") + "[redacted]"
@@ -79,8 +124,7 @@ def redact_text(text: str, *, check_entropy: bool = True) -> tuple[str, Counter[
     text = _CARD.sub(card, text)
     def entropy(match: re.Match[str]) -> str:
         value = match.group()
-        prefix = text[max(0, match.start() - 40):match.start()]
-        if value.startswith("/") or re.search(r"(?:^|=)(?:/|\./|\.\./)", value) or value.lower() in "abcdefghijklmnopqrstuvwxyz" or _HASH_CONTEXT.search(prefix):
+        if _benign_token(value, text, match.start()):
             return value
         is_hex = bool(re.fullmatch(r"[0-9a-fA-F]+", value))
         if ((is_hex and len(value) >= 32 and _entropy(value.lower()) >= 3.0)

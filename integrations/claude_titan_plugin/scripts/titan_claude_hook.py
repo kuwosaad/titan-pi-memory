@@ -54,19 +54,24 @@ def _redact_text(text: str) -> str:
     return redact_text(text)[0].replace("[redacted]", "[REDACTED]")
 
 
-def sanitize_value(value: Any, key_hint: str | None = None) -> Any:
-    if key_hint:
-        value = sanitize({key_hint: value})[0][key_hint]
-    else:
-        value = sanitize(value)[0]
+def _uppercase_placeholders(value: Any) -> Any:
     # Claude's existing hook contract uses uppercase placeholders.
     if isinstance(value, str):
         return value.replace("[redacted]", "[REDACTED]")
     if isinstance(value, dict):
-        return {key: sanitize_value(item) for key, item in value.items()}
+        return {key: _uppercase_placeholders(item) for key, item in value.items()}
     if isinstance(value, list):
-        return [sanitize_value(item) for item in value]
+        return [_uppercase_placeholders(item) for item in value]
     return value
+
+
+def sanitize_value(value: Any, key_hint: str | None = None) -> Any:
+    # Sanitize once so nested key hints (such as *_id fields) stay in effect.
+    if key_hint:
+        value = sanitize({key_hint: value})[0][key_hint]
+    else:
+        value = sanitize(value)[0]
+    return _uppercase_placeholders(value)
 
 
 def _as_text(value: Any) -> str:
