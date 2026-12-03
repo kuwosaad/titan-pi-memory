@@ -49,8 +49,8 @@ Before the first release:
    of `titan-pi-memory-v*` and `titan-memory-cli-v*` to trusted maintainers.
    These rules matter because a tag can select the workflow code it runs.
 2. In GitHub repository **Settings → Environments**, create `npm-publish`.
-   Add Saad as a required reviewer, leave self-review enabled if he is the
-   sole maintainer, and disable administrator bypass. Under deployment branches
+   Add the repository owner as a required reviewer. Leave self-review enabled if
+   the owner is the sole maintainer, and disable administrator bypass. Under deployment branches
    and tags, select **Selected branches and tags** and add tag rules for both
    patterns above. Save. Review the source and tag before approving each run.
    Configure this before any release tag is pushed: a workflow can create a
