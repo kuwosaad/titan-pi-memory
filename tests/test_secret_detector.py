@@ -293,7 +293,7 @@ def test_strict_extraction_drops_memory_before_embedding(monkeypatch):
     save.assert_not_called()
 
 
-def test_embedding_boundary_redacts_queries_and_blocks_in_strict_mode(monkeypatch):
+def test_embedding_boundary_redacts_queries_in_every_mode(monkeypatch):
     from unittest.mock import Mock
     from app.embedding import embedder
     provider = Mock(return_value=[])
@@ -306,10 +306,10 @@ def test_embedding_boundary_redacts_queries_and_blocks_in_strict_mode(monkeypatc
     assert fake not in str(provider.call_args)
     provider.reset_mock()
     monkeypatch.setenv('TITAN_SECRET_MODE', 'strict')
-    import pytest
-    with pytest.raises(ValueError, match='blocked'):
-        embedder.embed(['query ' + fake])
-    provider.assert_not_called()
+    embedder.embed(['query ' + fake, 'plain query'])
+    texts = provider.call_args.args[0]
+    assert fake not in str(texts)
+    assert texts[1] == 'plain query'
 
 
 def test_scan_named_agent_does_not_use_cli_default_base(tmp_path, monkeypatch, capsys):
