@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api.security import LocalHTTPGuard, http_token
+from app.api.security import LocalHTTPGuard, browser_token, browser_token_matches, http_token
 from integrations.claude_titan_plugin.runtime.common import daemon_command, spawn_daemon
 from integrations.claude_titan_plugin.runtime.daemon import RuntimeGateway
 from tools.cli.titan import run_graph, run_pattern_graph
@@ -36,9 +36,16 @@ def test_every_http_path_requires_token_and_loopback_headers(tmp_path):
     for site in ('none', 'same-origin'):
         assert client.get('/graph', headers={'X-Titan-Token': token, 'Sec-Fetch-Site': site}).status_code == 200
     assert client.get('/graph', headers=[('X-Titan-Token', token), ('X-Titan-Token', token)]).status_code == 401
-    basic = base64.b64encode(f'titan:{token}'.encode()).decode()
+    basic = base64.b64encode(f'titan:{browser_token(token)}'.encode()).decode()
     assert client.get('/graph', headers={'Authorization': f'Basic {basic}'}).status_code == 200
-    assert client.get('/graph.js', headers={'Authorization': f'Basic {basic}'}).status_code == 200
+    assert client.get('/graph.js', headers={'Authorization': f'Basic {basic}'}).status_code == 401
+    assert client.get('/api/graph/memory', headers={'Authorization': f'Basic {basic}'}).status_code == 200
+    assert client.get('/pattern-graph', headers={'Authorization': f'Basic {basic}'}).status_code == 200
+    assert client.get('/pattern-graph/assets/3d-force-graph.min.js', headers={'Authorization': f'Basic {basic}'}).status_code == 200
+    assert client.get('/api/memories', headers={'Authorization': f'Basic {basic}'}).status_code == 401
+    assert client.post('/graph', headers={'Authorization': f'Basic {basic}'}).status_code == 401
+    machine_basic = base64.b64encode(f'titan:{token}'.encode()).decode()
+    assert client.get('/graph', headers={'Authorization': f'Basic {machine_basic}'}).status_code == 401
 
 
 def test_token_creation_is_private_and_atomic(tmp_path):
@@ -130,6 +137,11 @@ def test_pi_server_over_loopback(tmp_path):
         headers = {'X-Titan-Token': token}
         assert request('/health', headers) == 200
         assert request('/graph', headers) == 200
+        graph_basic = base64.b64encode(f'titan:{browser_token(token)}'.encode()).decode()
+        graph_auth = {'Authorization': f'Basic {graph_basic}'}
+        assert request('/graph', graph_auth) == 200
+        assert request('/api/graph/memory', graph_auth) == 422
+        assert request('/api/memories', graph_auth) == 401
         assert request('/health', {**headers, 'Host': f'bad.example:{port}'}) == 403
         assert request('/health', {**headers, 'Origin': 'https://bad.example'}) == 403
     finally:
@@ -246,3 +258,36 @@ def test_claude_identity_ignores_proxy_and_redirect(monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_graph_credential_expiration_and_scope():
+    token = 'a' * 64
+    credential = browser_token(token, now=10000)
+    basic = base64.b64encode(f'titan:{credential}'.encode())
+    headers = [(b'authorization', b'Basic ' + basic)]
+    scope = {'method': 'GET', 'path': '/graph', 'headers': headers}
+    assert browser_token_matches(scope, token, now=10000)
+    assert browser_token_matches(scope, token, now=11799)
+    assert not browser_token_matches(scope, token, now=11800)
+    assert not browser_token_matches(scope, 'b' * 64, now=10000)
+    assert not browser_token_matches({**scope, 'method': 'POST'}, token, now=10000)
+    assert not browser_token_matches({**scope, 'path': '/api/retrieve'}, token, now=10000)
+    assert not browser_token_matches({**scope, 'headers': headers * 2}, token, now=10000)
+
+
+def test_browser_graph_reads_real_routes_but_cannot_write():
+    from entrypoints.main import TITAN_HOME, app
+
+    token = http_token(TITAN_HOME)
+    basic = base64.b64encode(f'titan:{browser_token(token)}'.encode()).decode()
+    client = TestClient(app, base_url='http://127.0.0.1:8002', headers={'Authorization': f'Basic {basic}'})
+    with patch('app.api.routes.build_graph', return_value='<html>graph</html>'), \
+         patch('app.api.routes.read_graph_memory', return_value={'text': 'fixture'}):
+        assert client.get('/graph').status_code == 200
+        detail = client.get('/api/graph/memory', params={'source_agent': 'pi', 'memory_id': 'fixture'})
+        assert detail.status_code == 200 and detail.json()['text'] == 'fixture'
+    with patch('app.api.routes.build_pattern_graph', return_value='<html>patterns</html>'):
+        assert client.get('/pattern-graph').status_code == 200
+    for path in ('/api/trace', '/api/patterns', '/api/ingest/event'):
+        assert client.post(path, json={}).status_code == 401
+    assert client.get('/api/retrieve').status_code == 401

@@ -20,7 +20,7 @@ import { Type } from "typebox";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { homedir } from "node:os";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { appendFileSync, constants, realpathSync, chmodSync, mkdirSync, existsSync, copyFileSync, writeFileSync, readFileSync, openSync, readSync, fstatSync, closeSync } from "node:fs";
 import { spawn, type ChildProcess, type SpawnOptionsWithoutStdio } from "node:child_process";
 import { request as httpRequest } from "node:http";
@@ -61,6 +61,14 @@ function titanToken(): string {
     return /^[0-9a-f]{64}$/.test(token) ? token : "";
   } catch { return ""; }
   finally { if (fd !== undefined) closeSync(fd); }
+}
+
+function graphBrowserToken(): string {
+  const token = titanToken();
+  if (!token) throw new Error("Titan's private HTTP token is unavailable");
+  const expiry = Math.floor(Date.now() / 1000) + 30 * 60;
+  const signature = createHmac("sha256", token).update(`titan-graph-browser:${expiry}`).digest("hex");
+  return `${expiry}.${signature}`;
 }
 
 function localApiUrl(url: string): boolean {
@@ -1905,7 +1913,7 @@ export default function titanPiExtension(pi: ExtensionAPI) {
           [
             "Titan knowledge graph opened in your browser.",
             graphUrl,
-            `Browser sign-in: username titan, password ${titanToken()}`,
+            `Browser sign-in (valid 30 minutes): username titan, password ${graphBrowserToken()}`,
             "Pi is still usable — close the browser tab whenever you're done.",
           ].join("\n"),
           "info",
@@ -1948,7 +1956,7 @@ export default function titanPiExtension(pi: ExtensionAPI) {
           [
             "Titan pattern graph opened in your browser.",
             url.toString(),
-            `Browser sign-in: username titan, password ${titanToken()}`,
+            `Browser sign-in (valid 30 minutes): username titan, password ${graphBrowserToken()}`,
             "Node color = status. Node size = confidence + evidence count. Edges = shared evidence, triggers, supports, contradicts, supersedes.",
           ].join("\n"),
           "info",
