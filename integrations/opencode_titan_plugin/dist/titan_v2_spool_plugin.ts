@@ -1,32 +1,38 @@
 // @bun
 // src/secret_detector.ts
 var rules = [
-  ["private_key", new RegExp("-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----", "g")],
-  ["url_credentials", new RegExp("\\b[a-z][a-z0-9+.-]*://[^\\s/@:]+:[^\\s/@]+@[^\\s]+", "gi")],
+  ["private_key", new RegExp("-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|[\\s\\S]*)", "g")],
+  ["url_credentials", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))[a-z][a-z0-9+.-]*://[^\\s/@:]*:[^\\s/@]+@[^\\s]+", "gi")],
   ["slack_webhook", new RegExp("https://hooks\\.slack\\.com/services/[A-Za-z0-9/_-]+", "g")],
-  ["google", new RegExp("\\bAIza[A-Za-z0-9_-]{20,}\\b", "g")],
-  ["github", new RegExp("\\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,})\\b", "g")],
-  ["gitlab", new RegExp("\\bglpat-[A-Za-z0-9_-]{10,}\\b", "g")],
-  ["huggingface", new RegExp("\\bhf_[A-Za-z0-9]{10,}\\b", "g")],
-  ["sendgrid", new RegExp("\\bSG\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b", "g")],
-  ["twilio", new RegExp("\\bSK[0-9a-fA-F]{32}\\b", "g")],
-  ["telegram", new RegExp("\\b[0-9]{7,12}:[A-Za-z0-9_-]{30,}\\b", "g")],
-  ["aws_access", new RegExp("\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b", "g")],
-  ["slack", new RegExp("\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b", "g")],
-  ["npm", new RegExp("\\bnpm_[A-Za-z0-9]{20,}\\b", "g")],
-  ["notion", new RegExp("\\b(?:ntn_|secret_)[A-Za-z0-9]{12,}\\b", "g")],
-  ["api_key", new RegExp("\\bsk[-_][A-Za-z0-9_-]{8,}\\b", "g")],
-  ["jwt", new RegExp("\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b", "g")],
-  ["authorization", new RegExp("\\b(?:Bearer|Basic)\\s+(?!(?:authentication|authorization)\\b)[A-Za-z0-9._~+/=-]{8,}", "gi")],
-  ["credential", new RegExp(`(\\b(?:[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|client[_-]?key|private[_-]?key|token|secret|password|passphrase|credential|pwd)[A-Za-z0-9_-]*)["']?\\s*(?:[:=]|\\bis\\b)\\s*)(?!["']?\\[redacted\\])("[^"\\n]*"|'[^'\\n]*'|[^\\s"'\`,;}{\\[\\]]+)`, "gi")]
+  ["google", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))AIza[A-Za-z0-9_-]{20,}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["github", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,})(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["gitlab", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))glpat-[A-Za-z0-9_-]{10,}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["huggingface", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))hf_[A-Za-z0-9]{10,}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["sendgrid", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))SG\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["twilio", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))SK[0-9a-fA-F]{32}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["telegram", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))[0-9]{7,12}:[A-Za-z0-9_-]{30,}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["aws_access", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:AKIA|ASIA)[A-Z0-9]{16}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["slack", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))xox[baprs]-[A-Za-z0-9-]{10,}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["npm", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))npm_[A-Za-z0-9]{20,}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["notion", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:ntn_|secret_)[A-Za-z0-9]{12,}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["api_key", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))sk[-_][A-Za-z0-9_-]{8,}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["jwt", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "g")],
+  ["authorization", new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:Bearer|bearer|BEARER|Basic|BASIC)\\s+(?=[A-Za-z0-9._~+/=-]*(?:[0-9+/=]|[a-z][A-Z]))[A-Za-z0-9._~+/=-]{8,}", "g")],
+  ["credential", new RegExp(`((?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|client[_-]?key|private[_-]?key|token|secret|password|passphrase|credential|pwd)[A-Za-z0-9_-]*)["']?\\s*(?:[:=]|(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))is(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_])))\\s*)(?!["']?\\[redacted\\])("[^"\\n]*"|'[^'\\n]*'|[^\\s"'\`,;}{\\[\\]]+)`, "gi")]
 ];
 var token = new RegExp("(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]{20,}(?![A-Za-z0-9_+/=-])", "g");
 var card = new RegExp("(?<!\\d)(?:\\d[ -]?){13,19}(?!\\d)", "g");
-var hashContext = new RegExp("\\b(?:commit|sha(?:1|256|512)?|hash|checksum|digest)\\b", "i");
-var sensitive = new RegExp("(?:token|secret|password|api[_-]?key|auth|cookie|credential|private[_-]?key|access[_-]?key|client[_-]?key)", "i");
-var metric = new RegExp("^(?:(?:(?:input|output|prompt|completion|total|max|min)[_-]?)?tokens|tokens?[_-]?(?:count|usage|limit))$", "i");
+var hashContext = new RegExp("(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))(?:commit|sha(?:1|256|384|512)?|hash|checksum|digest|integrity)(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))", "i");
+var sensitive = new RegExp("(?:token|secret|password|api[_-]?key|(?:^|[_-])auth(?:[_-]|$)|authorization|cookie|credential|private[_-]?key|access[_-]?key|client[_-]?key)", "i");
+var metric = new RegExp("^(?:(?:(?:input|output|prompt|completion|total|max|min|cached|reasoning)[_-]?)?tokens(?:[_-]?(?:used|count|usage|limit|remaining|total))?|tokens?[_-]?(?:count|usage|limit|used|remaining))$", "i");
 var structural = new RegExp("(?:^id$|_id$|_ids$|_hash$|_checksum$|(?:^|_)path$|^cwd$)", "i");
 var proseValue = new RegExp("^(?:important|required|necessary|needed|missing|unknown|known|correct|wrong|valid|invalid|secure|strong|weak|safe|unsafe|enabled|disabled|stored|set|empty|optional|public|private|protected|available|unavailable|configured|provided|supplied|managed|defined|saved|used|generated|expired|rotated|compromised|encrypted|hidden|exposed|not)$", "i");
+var secretContext = new RegExp("(?:token|secret|password|api[_-]?key|credential)", "i");
+var codeValue = new RegExp("^(?:=.*|[-+]?[0-9]+(?:\\.[0-9]+)?|[A-Za-z_$][A-Za-z_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*(?:\\(.*)?)$");
+var envName = new RegExp("^[A-Z0-9_]*[A-Z][A-Z0-9_]*$");
+var uuidHex = new RegExp("^[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}$", "i");
+var awsSecret = new RegExp("^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])[A-Za-z0-9/+]{40}$");
+var wordPrefix = new RegExp("[^\\s\\\"'`()<>\\[\\]{}]*$");
 var BLOCKED = "[credential blocked]";
 function entropy(value) {
   const counts = new Map;
@@ -55,12 +61,33 @@ function luhn(value) {
   }
   return total % 10 === 0;
 }
+function benignCredential(label, value) {
+  const name = (/^[A-Za-z0-9_-]*/.exec(label) || [""])[0];
+  if (metric.test(name))
+    return true;
+  if (/(?<![A-Za-z0-9_])is\s*$/i.test(label))
+    return proseValue.test(value.replace(/^["'.,!?]+|["'.,!?]+$/g, "")) || codeValue.test(value);
+  if (value.startsWith('"') || value.startsWith("'") || envName.test(name))
+    return false;
+  return codeValue.test(value);
+}
+function benignToken(value, text, start) {
+  const prefix = text.slice(Math.max(0, start - 40), start);
+  const word = (wordPrefix.exec(text.slice(Math.max(0, start - 200), start)) || [""])[0];
+  if (value.startsWith("/") || /(?:^|=)(?:\/|\.\/|\.\.\/)/.test(value) || "abcdefghijklmnopqrstuvwxyz".includes(value.toLowerCase()) || hashContext.test(prefix))
+    return true;
+  if (word.endsWith(".") || word.endsWith("/") || word.includes("://") || word.includes(";base64,") || /^sha(?:256|384|512)-/i.test(value) || value.includes("/") && !awsSecret.test(value))
+    return true;
+  if (/^[0-9a-f]{40}$/i.test(value))
+    return true;
+  return uuidHex.test(value) && !secretContext.test(prefix);
+}
 function cleanText(input, checkEntropy = true) {
   let count = 0;
   let result = input;
   for (const [kind, pattern] of rules)
     result = result.replace(pattern, (...args) => {
-      if (kind === "credential" && /\bis\s*$/i.test(String(args[1])) && proseValue.test(String(args[2]).replace(/^["']|["'.,!?]+$/g, "")))
+      if (kind === "credential" && benignCredential(String(args[1]), String(args[2])))
         return String(args[0]);
       count++;
       return (kind === "credential" ? String(args[1]) : "") + "[REDACTED]";
@@ -73,7 +100,7 @@ function cleanText(input, checkEntropy = true) {
   });
   if (checkEntropy)
     result = result.replace(token, (match, offset, entire) => {
-      if (match.startsWith("/") || /(?:^|=)(?:\/|\.\/|\.\.\/)/.test(match) || "abcdefghijklmnopqrstuvwxyz".includes(match.toLowerCase()) || hashContext.test(entire.slice(Math.max(0, offset - 40), offset)))
+      if (benignToken(match, entire, offset))
         return match;
       const hex = /^[0-9a-f]+$/i.test(match);
       if (hex && match.length >= 32 && entropy(match.toLowerCase()) >= 3 || !hex && match.length >= 20 && entropy(match) >= 4) {

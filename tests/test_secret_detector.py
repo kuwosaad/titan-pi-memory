@@ -40,7 +40,7 @@ def test_ordinary_text_and_known_hash_context_are_preserved():
 
 def test_benign_corpus_is_preserved():
     benign = json.loads((Path(__file__).parent / "fixtures/secret-detector-benign.json").read_text())
-    assert len(benign) >= 40
+    assert len(benign) >= 55
     assert [text for text in benign if redact_text(text)[1]] == []
 
 
@@ -413,3 +413,21 @@ def test_grok_redacts_short_structured_fields_before_serializing():
     value = hook.compact_text({'key': 'short-fixture', 'nested': {'clientKey': 'another-short'}})
     assert 'short-fixture' not in value
     assert 'another-short' not in value
+
+
+def test_benign_structured_keys_are_kept():
+    data = {'author': 'docs team', 'oauth_state': 'pending', 'tokens_used': 512, 'max_tokens': 4096}
+    assert sanitize(data) == (data, {})
+    for key in ('auth', 'auth_token', 'authorization', 'x-auth-header'):
+        assert sanitize({key: 'value'})[1]['credential_field'] == 1, key
+
+
+def test_extra_credential_shapes_are_detected():
+    for text in ('redis://:pw12345@cache:6379/0', 'postgresql://:hunter2@db/app',
+                 '-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----',
+                 'pasted -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA',
+                 'café_password=x9y8z7', 'DB_PASSWORD=hunter', 'password: hunter2',
+                 'Authorization: Basic dXNlcjpwYXNz'):
+        cleaned, counts = redact_text(text)
+        assert counts, repr(text)
+    assert redact_text('café_password=x9y8z7')[0] == 'café_password=[redacted]'
