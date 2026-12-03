@@ -102,7 +102,8 @@ function ensureVenv() {
   if (!fs.existsSync(stamp)) {
     console.error('[titan-memory-cli] installing Python dependencies');
     runChecked(py, ['-I', '-m', 'pip', '--disable-pip-version-check', 'install', '--quiet', '--no-input',
-      '--require-hashes', '--only-binary=:all:', '-r', requirementsPath]);
+      '--require-hashes', '--only-binary=:all:', '--no-deps', '-r', requirementsPath]);
+    runChecked(py, ['-I', '-m', 'pip', 'check']);
     fs.writeFileSync(stamp, `${new Date().toISOString()}\n`, 'utf8');
   }
   return py;

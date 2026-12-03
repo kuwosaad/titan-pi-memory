@@ -186,7 +186,8 @@ def _install(cache, key, archive, marker):
             with zipfile.ZipFile(archive) as bundle:
                 bundle.extractall(code)
             subprocess.run([str(python), "-I", "-m", "pip", "--disable-pip-version-check", "install", "--no-input",
-                            "--require-hashes", "--only-binary=:all:", "-r", str(code / "requirements.lock.txt")], stdout=sys.stderr, check=True)
+                            "--require-hashes", "--only-binary=:all:", "--no-deps", "-r", str(code / "requirements.lock.txt")], stdout=sys.stderr, check=True)
+            subprocess.run([str(python), "-I", "-m", "pip", "check"], stdout=sys.stderr, check=True)
             site = subprocess.check_output([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip()
             (Path(site) / "titan_engine.pth").write_text(str(code) + "\n", encoding="utf-8")
             subprocess.run([str(python), "-I", "-c", "import app, tools.cli.titan, mcp.server.fastmcp"], stdout=sys.stderr, check=True)
