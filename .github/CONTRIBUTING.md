@@ -40,8 +40,8 @@ python3 -m unittest tests.test_graph_explorer
 cd integrations/bb_titan_memory_plugin && npm ci --ignore-scripts && npm run check
 ```
 
-CI runs the full matrix on Linux, macOS, and Windows with Python 3.10 to 3.13
-for pull requests, pushes to `main`, and tag pushes.
+CI runs the suite on Linux and macOS with Python 3.10 to 3.13 for pull requests.
+Pushes to `main` and tags also run the full Windows suite.
 
 ## Ground rules
 
