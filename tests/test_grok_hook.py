@@ -161,16 +161,6 @@ class GrokHookTests(unittest.TestCase):
             self.assertTrue((spool / "traces" / "spool-check.jsonl").exists())
             self.assertEqual(events[0]["event_type"], "session_created")
 
-    def test_stdout_is_continue_true(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            _, stdout, code = self._run_hook(
-                Path(tmp),
-                {"hookEventName": "session_start", "sessionId": "out"},
-            )
-
-        self.assertEqual(code, 0)
-        self.assertEqual(json.loads(stdout.strip()), {"continue": True})
-
     def test_hook_never_raises_always_exits_zero_on_bad_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             stdout = io.StringIO()

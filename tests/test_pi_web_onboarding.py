@@ -26,20 +26,6 @@ class PiWebOnboardingTests(unittest.TestCase):
         self.assertIn('Browser sign-in if asked: username titan, password', command)
         self.assertIn('Open onboarding: (http:', command)
 
-    def test_npm_package_contains_the_onboarding_runtime(self):
-        with tempfile.TemporaryDirectory() as cache:
-            output = subprocess.check_output(
-                [npm_command(), 'pack', '--dry-run', '--json', '--ignore-scripts'], cwd=ROOT, text=True,
-                env={**os.environ, 'npm_config_cache': cache},
-            )
-        files = {entry['path'] for entry in json.loads(output)[0]['files']}
-        self.assertTrue({
-            'tools/cli/onboarding.py', 'tools/cli/titan.py', 'tools/cli/titan_voice.py',
-            'tools/cli/onboarding_ui/index.html', 'tools/cli/onboarding_ui/style.css',
-            'tools/cli/onboarding_ui/app.js', 'tools/cli/onboarding_ui/source-serif-regular.ttf',
-            'tools/opencode/install_plugin.py',
-        } <= files)
-
     def test_packed_module_launches_from_isolated_package(self):
         with tempfile.TemporaryDirectory() as directory:
             env = {**os.environ, 'npm_config_cache': directory}

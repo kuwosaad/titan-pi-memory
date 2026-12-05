@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -9,6 +10,14 @@ if str(ROOT) not in sys.path:
 os.environ.setdefault("TITAN_DEDUP_ENABLED", "false")
 
 import pytest
+
+
+def pytest_configure(config):
+    """Keep a parallel worker's default store out of the shared checkout."""
+    if hasattr(config, "workerinput"):
+        workspace = tempfile.TemporaryDirectory(prefix="titan-pytest-", ignore_cleanup_errors=True)
+        config.add_cleanup(workspace.cleanup)
+        os.environ.update(TITAN_HOME=workspace.name, TITAN_BASE_DIR=workspace.name)
 
 
 @pytest.fixture(autouse=True)

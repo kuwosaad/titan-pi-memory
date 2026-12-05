@@ -8,6 +8,10 @@ import app.storage.traces as traces
 
 
 class SpoolSessionIdTests(unittest.TestCase):
+    def setUp(self):
+        # Refresh the default paths before overriding individual trace files.
+        traces.refresh_trace_paths()
+
     def test_spool_ingest_applies_session_id_from_filename(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_path = Path(tmp_dir)
