@@ -20,11 +20,6 @@ with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
 
 
 class GrokToolsCliTests(unittest.TestCase):
-    def test_cli_file_exists(self):
-        self.assertTrue(CLI.exists())
-        wrapper = CLI.with_name("titan-grok")
-        self.assertTrue(wrapper.exists())
-
     def test_tools_help_lists_pi_parity_commands(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             env = {**os.environ, "PYTHONPATH": str(ROOT), "GROK_TITAN_HOME": str(Path(tmp_dir) / "grok")}

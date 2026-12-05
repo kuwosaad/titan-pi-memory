@@ -2,6 +2,8 @@ name: tests
 
 on:
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
 
 jobs:
@@ -57,13 +59,10 @@ jobs:
       - name: Verify native plugin runtimes
         run: python tools/release/sync_plugin_runtime.py --check
 
-      - name: Prepare bundled runtime
-        run: npm --prefix packages/titan-memory-cli run prepack
-
       - name: Verify npm package policy and installed artifact
         run: |
-          python scripts/package_gate.py --source
           python scripts/verify_packed_artifact.py
+          python scripts/package_gate.py --source
 
       - name: Build and audit Python distributions
         run: |
@@ -80,10 +79,11 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: --no-deps -r requirements.lock.txt
           python -m pip check
           python -m pip install --no-deps -e .
-          python -m pip install pytest pytest-asyncio tomli
+          python -m pip install pytest pytest-asyncio pytest-xdist tomli
 
       - name: Record local Ollama network activity
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        id: ollama-network
         shell: bash
         env:
           TITAN_TEST_LOCAL_NETWORK_TRACE: ollama-connect.log
@@ -104,7 +104,9 @@ jobs:
             ollama-test.log
 
       - name: Run tests
-        run: python -m pytest -q
+        run: >-
+          python -m pytest -q -n auto --maxprocesses=4 --dist loadfile
+          ${{ steps.ollama-network.outcome == 'success' && '--ignore=tests/test_ollama_local_network.py' || '' }}
 
   bun-extension:
     name: Bun extension build

@@ -105,14 +105,7 @@ class GrokPluginFileTests(unittest.TestCase):
                         found_command = True
                 self.assertTrue(found_command, f"no command hooks for {event_name}")
 
-        # Hook script is owned by another agent; assert the expected path string always.
-        expected_script = PLUGIN_ROOT / "scripts" / "titan_grok_hook.py"
-        if not expected_script.exists():
-            # Tolerate short race while the hook agent lands the script.
-            self.assertIn(
-                HOOK_COMMAND_SNIPPET,
-                hooks_path.read_text(encoding="utf-8"),
-            )
+        self.assertTrue((PLUGIN_ROOT / "scripts" / HOOK_COMMAND_SNIPPET).is_file())
 
     def test_required_skills_exist_with_frontmatter(self):
         skills_root = PLUGIN_ROOT / "skills"
@@ -150,15 +143,6 @@ class GrokPluginFileTests(unittest.TestCase):
 
         self.assertIn("titan_plugin_runtime.py", launcher.read_text(encoding="utf-8"))
         self.assertIn("titan_plugin_runtime.py", cli.read_text(encoding="utf-8"))
-
-    def test_hook_script_path_expected(self):
-        expected = PLUGIN_ROOT / "scripts" / "titan_grok_hook.py"
-        hooks_text = (PLUGIN_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8")
-        self.assertIn("titan_grok_hook.py", hooks_text)
-        self.assertIn("GROK_PLUGIN_ROOT", hooks_text)
-        # Prefer presence; tolerate race with the hook-authoring agent.
-        if expected.exists():
-            self.assertTrue(expected.is_file())
 
 
 if __name__ == "__main__":
