@@ -8,6 +8,10 @@ import app.storage.traces as traces
 
 
 class IngestIdempotencyTests(unittest.TestCase):
+    def setUp(self):
+        # Refresh the default paths before overriding individual trace files.
+        traces.refresh_trace_paths()
+
     def test_valid_unterminated_jsonl_tail_is_separated_before_append(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_path = Path(tmp_dir)

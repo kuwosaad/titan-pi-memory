@@ -19,6 +19,10 @@ def _event(event_id: str, ts: str = "2026-02-25T20:00:00+00:00") -> dict:
 
 
 class IncrementalIngestTests(unittest.TestCase):
+    def setUp(self):
+        # Refresh the default paths before overriding individual trace files.
+        traces.refresh_trace_paths()
+
     def test_processed_and_committed_checkpoints_are_separate_and_contiguous(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_path = Path(tmp_dir)
