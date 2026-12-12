@@ -12,7 +12,8 @@ import numpy as np
 
 from .models import Memory
 from .repository import CandidateFilters, MemoryStore
-from .sessions import BASE_DIR, MEMORIES_DIR, interprocess_lock, read_json, write_json
+from .runtime import _resolve_backend, _resolve_read_fallback, _resolve_sqlite_path
+from .sessions import BASE_DIR, MEMORIES_DIR, interprocess_lock, now_iso, read_json, write_json
 from . import sessions as _sessions
 from app.storage.permissions import private_mkdir
 from .sqlite import sqlite_connection
@@ -69,10 +70,6 @@ _LEGACY_SPEAKER_FOCUS_ALIASES = {
     "mixed": "shared",
     "both": "shared",
 }
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def pack_embedding(vec: Any) -> Tuple[Optional[bytes], Optional[int], Optional[str]]:
@@ -245,21 +242,6 @@ def _memory_id(record: Dict[str, Any]) -> str:
 def _reject_memory_collision(memory_id: str) -> None:
     LOGGER.warning("Rejecting immutable Memory collision for memory_id=%s", memory_id)
     raise ValueError(f"memory collision for immutable memory id: {memory_id}")
-
-
-def _resolve_sqlite_path() -> Path:
-    from app.runtime.context import get_runtime_context
-    return get_runtime_context().memory_db_path
-
-
-def _resolve_backend() -> str:
-    from app.runtime.context import get_runtime_context
-    return get_runtime_context().memory_backend
-
-
-def _resolve_read_fallback() -> str:
-    from app.runtime.context import get_runtime_context
-    return get_runtime_context().read_fallback
 
 
 def _is_database_locked_error(exc: Exception) -> bool:

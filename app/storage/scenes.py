@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any, ContextManager, Dict, List, Optional, Protocol
 
 from .models import Scene, validate_scene_evidence_payload
-from .sessions import BASE_DIR, MEMORIES_DIR, read_json, write_json
+from .runtime import _resolve_backend, _resolve_read_fallback, _resolve_sqlite_path
+from .sessions import BASE_DIR, MEMORIES_DIR, now_iso, read_json, write_json
 from . import sessions as _sessions
 from app.storage.permissions import private_mkdir
 from .sqlite import sqlite_connection
@@ -42,25 +43,6 @@ def _refresh_json_paths() -> None:
     if DEFAULT_SQLITE_FILE == _SCENE_ROOT / "memory_store.db":
         DEFAULT_SQLITE_FILE = current_root / "memory_store.db"
     _SCENE_ROOT = current_root
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _resolve_sqlite_path() -> Path:
-    from app.runtime.context import get_runtime_context
-    return get_runtime_context().memory_db_path
-
-
-def _resolve_backend() -> str:
-    from app.runtime.context import get_runtime_context
-    return get_runtime_context().memory_backend
-
-
-def _resolve_read_fallback() -> str:
-    from app.runtime.context import get_runtime_context
-    return get_runtime_context().read_fallback
 
 
 def _normalize_scene(scene: Dict[str, Any]) -> Dict[str, Any]:
