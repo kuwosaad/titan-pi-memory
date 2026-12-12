@@ -1104,18 +1104,23 @@ def _after_cursor(record: MemoryRecord, cursor: Optional[Cursor]) -> bool:
     return record.memory_id < cursor.memory_id
 
 
+def _iter_matching_json_records(
+    source: Source,
+    filters: ExplorerFilters,
+    warnings: WarningCollector,
+) -> Iterable[MemoryRecord]:
+    for raw in _load_json(source.json_path):
+        record = _record_from_json(source.agent, raw, warnings=warnings)
+        if record is not None and _record_matches(record, filters):
+            yield record
+
+
 def _filtered_json_records(
     source: Source,
     filters: ExplorerFilters,
     warnings: WarningCollector,
 ) -> list[MemoryRecord]:
-    records: list[MemoryRecord] = []
-    for raw in _load_json(source.json_path):
-        record = _record_from_json(source.agent, raw, warnings=warnings)
-        if record is not None and _record_matches(record, filters):
-            records.append(record)
-    records.sort(key=_record_key, reverse=True)
-    return records
+    return sorted(_iter_matching_json_records(source, filters, warnings), key=_record_key, reverse=True)
 
 
 def _query_json(
@@ -1217,7 +1222,7 @@ def _source_counts(sources: list[Source], filters: ExplorerFilters, warnings: Wa
             if source.db_path.is_file():
                 counts[source.agent] = _sqlite_count(source, filters, warnings)
             else:
-                counts[source.agent] = len(_filtered_json_records(source, filters, warnings))
+                counts[source.agent] = sum(1 for _ in _iter_matching_json_records(source, filters, warnings))
         except ExplorerError as exc:
             warnings.add(f"Skipped namespace {source.agent}: {exc.message}")
             counts[source.agent] = 0
