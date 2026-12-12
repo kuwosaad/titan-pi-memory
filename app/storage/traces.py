@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.security.detector import sanitize, strict_mode
 
-from .sessions import TRACES_DIR, atomic_write_text, ensure_dirs, interprocess_lock, read_json, write_json
+from .sessions import TRACES_DIR, atomic_write_text, ensure_dirs, interprocess_lock, now_iso, read_json, write_json
 
 
 LOGGER = logging.getLogger(__name__)
@@ -68,10 +68,6 @@ def refresh_trace_paths() -> None:
         if globals()[variable] == previous_root / filename:
             globals()[variable] = current_root / filename
     _TRACE_ROOT = current_root
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def sanitize_trace_value(value: Any, key_hint: Optional[str] = None) -> Any:
