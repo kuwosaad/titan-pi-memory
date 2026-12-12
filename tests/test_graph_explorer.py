@@ -417,6 +417,27 @@ class GraphExplorerTests(ExplorerStoreMixin, unittest.TestCase):
         self.assertEqual(response["edges"], [])
         self.assertFalse(self.home.exists())
 
+    def test_filtered_json_count_skips_sort_and_preserves_page_order_and_warnings(self):
+        rows = [
+            self.row("a", 2), self.row("ignored", 3, type="fact"),
+            self.row("c", 1), self.row("b", 2), self.row("", 4, type="fact"),
+        ]
+        self.make_store(self.home, "legacy", rows, json_only=True)
+        warnings = WarningCollector()
+        with patch("app.graph.explorer._record_key", side_effect=AssertionError("count sorted records")):
+            count = count_records(self.home, ExplorerFilters(type="DECISION"), warnings)
+        self.assertEqual(count, 3)
+        expected_warnings = ["Skipped a legacy memory with an invalid id"]
+        self.assertEqual(warnings.as_list(), expected_warnings)
+
+        with patch("app.graph.explorer.MAX_SEARCH_PAGE", 2):
+            for page, expected in [(1, ["b", "a"]), (2, ["c"]), (3, [])]:
+                with self.subTest(page=page):
+                    result = self.call("search", page=page, filters={"type": "DECISION"})
+                    self.assertEqual([item["memoryId"] for item in result["items"]], expected)
+                    self.assertEqual((result["totalItems"], result["totalPages"]), (3, 2))
+                    self.assertEqual(result["warnings"], expected_warnings)
+
     def test_json_fallback_and_malicious_namespace_are_bounded(self):
         self.make_store(
             self.home,
