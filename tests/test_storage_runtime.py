@@ -7,6 +7,7 @@ def test_storage_writes_follow_active_agent_and_module_clocks(tmp_path, monkeypa
         monkeypatch.setenv("TITAN_AGENT_NAME", backend)
         monkeypatch.setenv("TITAN_HOME", str(agent_home))
         monkeypatch.setenv("TITAN_BASE_DIR", str(agent_home))
+        monkeypatch.setenv("TITAN_SPOOL_DIR", str(agent_home / "traces"))
         monkeypatch.setenv("TITAN_MEMORY_BACKEND", backend)
         monkeypatch.setenv("TITAN_MEMORY_DB_PATH", str(agent_home / "custom.db"))
 
