@@ -7,7 +7,7 @@ byte-identical text.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 DEFAULT_CARD_ITEMS = 6
 DEFAULT_CARD_CHARS = 2400
@@ -169,8 +169,8 @@ def scene_header(scene: Mapping[str, Any]) -> str:
     return " | ".join(part for part in parts if part)
 
 
-def _scene_turns(scene: Mapping[str, Any]) -> List[Tuple[str, str]]:
-    turns: List[Tuple[str, str]] = []
+def _scene_turns(scene: Mapping[str, Any]) -> Iterator[Tuple[str, str]]:
+    has_message = False
     for message in scene.get("messages") or []:
         content = str(message.get("content") or "").strip()
         if not content:
@@ -178,13 +178,13 @@ def _scene_turns(scene: Mapping[str, Any]) -> List[Tuple[str, str]]:
         label = str(message.get("role") or "message")
         if message.get("event_id"):
             label += f" ({message['event_id']})"
-        turns.append((label, content))
-    if not turns:
+        has_message = True
+        yield label, content
+    if not has_message:
         for label, name in (("user", "extraction_user_text"), ("assistant", "extraction_assistant_text")):
             content = str(scene.get(name) or "").strip()
             if content:
-                turns.append((label, content))
-    return turns
+                yield label, content
 
 
 def _tool_lines(scene: Mapping[str, Any]) -> List[str]:
@@ -211,7 +211,7 @@ def render_scene(scene: Mapping[str, Any], max_chars: int = DEFAULT_SCENE_CHARS)
     """
 
     header = scene_header(scene)
-    turns = _scene_turns(scene)
+    turns = list(_scene_turns(scene))
     tools = _tool_lines(scene)
     truncated = False
     body: List[str] = []
